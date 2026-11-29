@@ -104,6 +104,8 @@ jobs:
           set -e
           if [ "$code" -eq 0 ]; then
             { echo '```json'; cat "$RUNNER_TEMP/refresh.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::tf2-loadout-refresh exited $code (3 validation failed, 4 key missing or rejected, 5 fetch failed); details are in this step's log"
           fi
           exit "$code"
       - name: Save the cache
@@ -146,11 +148,11 @@ jobs:
           fail-on-cache-miss: true
       # A re-run of this job alone keeps the original run's commit and cache, so a
       # late one (after a newer run deployed) would roll prod back: refuse it.
-      # 2400 s plus this job's 20 min timeout stays under the /healthz check's 3600 s.
+      # 1800 s plus this job's 20 min timeout leaves 10 min under the /healthz check's 3600 s.
       - name: Refuse a stale hand-off
         run: |
           age=$(( $(date +%s) - $(stat -c %Y .cache/prices.json) ))
-          if [ "$age" -ge 2400 ]; then
+          if [ "$age" -ge 1800 ]; then
             echo "::error::refreshed prices are ${age}s old; re-run all jobs or dispatch a new run"
             exit 1
           fi

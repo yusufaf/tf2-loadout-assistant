@@ -79,15 +79,16 @@ the result; its `deploy` job restores exactly that cache, runs `fly deploy --rem
 are separate jobs so the Fly token and the API keys never share a runner.
 
 One-time setup: create a `production` environment whose deployment branches are limited to
-`main`, and put `STEAM_API_KEY`, `BACKPACK_TF_API_KEY` and `FLY_API_TOKEN` on it rather than
-as repository secrets (a repository secret is readable from any branch's workflow, and the
-workflow can't tell the difference). `FLY_API_TOKEN` is an app-scoped deploy token from
+`main` and no required reviewers or wait timer (both jobs use it, and a scheduled run has
+nobody to approve it), and put `STEAM_API_KEY`, `BACKPACK_TF_API_KEY` and `FLY_API_TOKEN` on
+it rather than as repository secrets (a repository secret is readable from any branch's
+workflow, and the workflow can't tell the difference). `FLY_API_TOKEN` is an app-scoped deploy token from
 `fly tokens create deploy -a tf2-loadout-af`, not a personal `fly auth token`.
 
 - Exit 3 (validation failed) needs a human: once the swing is confirmed real, dispatch with
   `-f force=true`. `-f deploy=false` refreshes and saves the cache without deploying.
 - A failed deploy: "Re-run all jobs" or dispatch a new run. Re-running only the `deploy` job
-  works within about 40 minutes of its refresh; after that it refuses, since it would ship that
+  works within 30 minutes of its refresh; after that it refuses, since it would ship that
   run's older commit and prices.
 - By hand from a clean clone: `uv run tf2-loadout-refresh`, then
   `fly deploy --build-arg GIT_SHA=$(git rev-parse HEAD)`. A laptop's `.cache/` can be older
