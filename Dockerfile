@@ -58,8 +58,9 @@ FROM python:3.12-slim AS app-files
 WORKDIR /app
 COPY src/ src/
 # Cache is gitignored (see .gitignore) -- boots from whatever snapshot is baked
-# in at build time. Run `uv run tf2-loadout-refresh` and rebuild the image to
-# refresh schema/pricing data. .cache/lore is left out (.dockerignore):
+# in at build time. The deploy workflow (.github/workflows/deploy.yml) refreshes
+# .cache/ on the runner before every deploy; a manual deploy needs a local
+# `uv run tf2-loadout-refresh` first. .cache/lore is left out (.dockerignore):
 # it's a runtime cache, so prod starts it empty rather than with the dev
 # machine's lookups. /healthz reports each file's mtime as its data age, which
 # relies on COPY keeping mtimes; check it after deploy.
@@ -87,6 +88,7 @@ RUN test -z "$(ls -A .cache/lore)" && chown app:app .cache/lore
 
 ENV PATH="/app/.venv/bin:$PATH"
 # .git isn't in the build context (.dockerignore), so the deploy passes the commit in:
+# the deploy workflow does it for you; by hand it's
 # fly deploy --build-arg GIT_SHA=$(git rev-parse HEAD). /healthz reports it as
 # git_sha, null without it. Declared last so a new SHA rebuilds no earlier layer.
 ARG GIT_SHA=
