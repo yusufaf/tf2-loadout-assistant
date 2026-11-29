@@ -1,0 +1,175 @@
+name: Refresh data and deploy
+
+# Production's catalog and prices are baked into the image from .cache/, so this
+# workflow is what keeps them fresh: it rebuilds .cache/ on the runner (never in
+# the 512 MB VM) and deploys the newest main commit whose CI passed.
+on:
+  schedule:
+    # Every 8 hours, off the hour: one dropped or failed run still leaves prices
+    # well under a day old when the next one lands.
+    - cron: "23 */8 * * *"
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy after refreshing (off = refresh and save the cache only)
+        type: boolean
+        default: true
+      force:
+        description: Pass --force (skip the comparisons against the previous cache; floors still apply)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+# Two jobs because a runner receives every secret its job references when the
+# job starts: the refresh, which runs the whole locked Python tree, never holds
+# FLY_API_TOKEN, and the deploy never holds the Steam or backpack.tf keys. Both
+# read them from the production environment, which must allow only main (README).
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # gh run list, to find the newest green CI run on main
+    environment: production
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+      cache_key: ${{ steps.target.outputs.cache_key }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Find the newest main commit with green CI
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          if [ -z "$sha" ]; then
+            echo "::error::no successful CI run on main"
+            exit 1
+          fi
+          {
+            echo "sha=$sha"
+            echo "cache_key=tf2-data-v1-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
+          echo "Target commit: $sha" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+      # The Dockerfile's flags: the refresh never imports tf2_wiki_mcp, so the
+      # sibling checkout ci.yml needs isn't needed here.
+      - run: uv sync --frozen --no-dev --no-install-package tf2-wiki-mcp
+      # The previous cache is the refresh's validation baseline and lets it keep an
+      # unchanged catalog. If it was evicted, the refresh rebuilds everything
+      # against the floors alone.
+      - name: Restore the previous cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/schema_items.json
+            .cache/equip.json
+            .cache/prices.json
+          key: ${{ steps.target.outputs.cache_key }}
+          restore-keys: tf2-data-v1-
+      - name: Refresh
+        env:
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
+          BACKPACK_TF_API_KEY: ${{ secrets.BACKPACK_TF_API_KEY }}
+          FORCE: ${{ inputs.force }}
+        # Exit 5 (fetch failed) is the only code a retry can fix. --no-sync because
+        # a sync would look for the missing ../tf2-wiki-mcp.
+        run: |
+          args=(--cache-dir .cache --catalog-if-changed)
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          set +e
+          for attempt in 1 2 3; do
+            uv run --no-sync tf2-loadout-refresh "${args[@]}" > "$RUNNER_TEMP/refresh.json"
+            code=$?
+            if [ "$code" -ne 5 ] || [ "$attempt" -eq 3 ]; then break; fi
+            echo "::warning::fetch failed (exit 5); retrying in $((attempt * 5)) min"
+            sleep $((attempt * 300))
+          done
+          set -e
+          if [ "$code" -eq 0 ]; then
+            { echo '```json'; cat "$RUNNER_TEMP/refresh.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+      - name: Save the cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/schema_items.json
+            .cache/equip.json
+            .cache/prices.json
+          key: ${{ steps.target.outputs.cache_key }}
+
+  deploy:
+    needs: refresh
+    if: github.event_name == 'schedule' || inputs.deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://tf2.yusufaf.dev
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.refresh.outputs.sha }}
+          persist-credentials: false
+      # Exactly the files the refresh validated, under the key it saved. The key
+      # is a job output, so a prompt re-run of this job alone still finds them.
+      - name: Restore the refreshed cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/schema_items.json
+            .cache/equip.json
+            .cache/prices.json
+          key: ${{ needs.refresh.outputs.cache_key }}
+          fail-on-cache-miss: true
+      # A re-run of this job alone keeps the original run's commit and cache, so a
+      # late one (after a newer run deployed) would roll prod back: refuse it.
+      # 2400 s plus this job's 20 min timeout stays under the /healthz check's 3600 s.
+      - name: Refuse a stale hand-off
+        run: |
+          age=$(( $(date +%s) - $(stat -c %Y .cache/prices.json) ))
+          if [ "$age" -ge 2400 ]; then
+            echo "::error::refreshed prices are ${age}s old; re-run all jobs or dispatch a new run"
+            exit 1
+          fi
+      # master, not the 1.5 release: 1.5's setup-flyctl still runs on node20.
+      - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master 2026-10-30
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GIT_SHA: ${{ needs.refresh.outputs.sha }}
+        run: flyctl deploy --remote-only --build-arg GIT_SHA="$GIT_SHA"
+      # Fails the run if the new machine isn't serving this commit with fresh prices.
+      # The age relies on the builder keeping COPY mtimes, as /healthz does.
+      - name: Check /healthz
+        env:
+          GIT_SHA: ${{ needs.refresh.outputs.sha }}
+        run: |
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 \
+            https://tf2.yusufaf.dev/healthz > "$RUNNER_TEMP/healthz.json"
+          jq '{git_sha, data, prices_as_of}' "$RUNNER_TEMP/healthz.json"
+          jq -e --arg sha "$GIT_SHA" \
+            '.git_sha == $sha and .data.prices.age_seconds < 3600' \
+            "$RUNNER_TEMP/healthz.json" > /dev/null
