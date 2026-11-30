@@ -44,6 +44,8 @@ catalog before returning it, so invented items are dropped rather than displayed
 
 ## Running it
 
+Needs [uv](https://docs.astral.sh/uv/), [Bun](https://bun.com) and Node 22+. Bun installs the frontend's packages; Node runs Vite and Vitest.
+
 ```sh
 uv sync
 cp .env.example .env     # then fill in the keys you have
