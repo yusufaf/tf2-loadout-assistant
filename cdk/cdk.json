@@ -1,5 +1,5 @@
 {
-  "app": "pnpm exec npx ts-node --prefer-ts-exts bin/tf2-loadout-cdk.ts",
+  "app": "bunx --no-install ts-node --prefer-ts-exts bin/tf2-loadout-cdk.ts",
   "watch": {
     "include": ["**"],
     "exclude": [
@@ -12,7 +12,7 @@
       "yarn.lock",
       "node_modules",
       "test",
-      "pnpm-lock.yaml"
+      "bun.lock"
     ]
   },
   "context": {
