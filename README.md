@@ -49,7 +49,7 @@ uv sync
 cp .env.example .env     # then fill in the keys you have
 uv run tf2-loadout-api   # http://127.0.0.1:8000
 
-cd frontend && pnpm install && pnpm dev   # http://localhost:5173
+cd frontend && bun install && bun run dev   # http://localhost:5173
 ```
 
 The API serves `/cosmetics`, `/cosmetics/{defindex}`, `/cosmetics/lookup`, `/equip-conflicts`,
@@ -74,7 +74,7 @@ refresh.
 uv run pytest            # unit tests; never reaches a model or an external API
 uv run pytest --live     # also runs the tests that hit real APIs (never writes .cache)
 
-cd frontend && pnpm test # Vitest over the frontend's logic modules (no DOM or component tests)
+cd frontend && bun run test # Vitest over the frontend's logic modules (no DOM or component tests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the default pytest suite plus the frontend's Vitest, oxlint and typecheck/build on every pull request and push to main; the `--live` tests never run there.

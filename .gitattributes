@@ -1,0 +1,2 @@
+# Bun rewrites bun.lock with LF; a CRLF checkout would show as drift.
+bun.lock text eol=lf

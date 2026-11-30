@@ -3,15 +3,17 @@
 # for the dev-mode split (separate vite dev server on :5173).
 
 # --- Stage 1: frontend build -------------------------------------------------
+# Bun installs the packages; Node still runs tsc and Vite through their shebangs.
+# Keep the oven/bun tag in step with frontend/package.json#packageManager.
 FROM node:22-slim AS frontend-build
+COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app/frontend
-RUN corepack enable
 
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY frontend/ ./
-RUN pnpm build
+RUN bun run build
 
 # --- Stage 2: python dependencies --------------------------------------------
 FROM python:3.12-slim AS python-build
