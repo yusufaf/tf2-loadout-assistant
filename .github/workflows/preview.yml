@@ -6,24 +6,12 @@ name: PR preview
 # which PR the app is serving. Setup and limits are in CLAUDE.md.
 on:
   pull_request:
+    # No paths filter: it would also gate `labeled`, so labeling a PR that touches
+    # only tests or docs would silently deploy nothing. The label is the opt-in.
     types: [labeled, synchronize]
-    paths:
-      - "src/**"
-      - "frontend/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "fly.toml"
-      - ".github/workflows/preview.yml"
 
 permissions:
   contents: read
-
-# One app, so one group across every PR: a newer deploy supersedes an older one.
-concurrency:
-  group: preview
-  cancel-in-progress: true
 
 jobs:
   # Not named backend or frontend: those are CI's required checks.
@@ -39,6 +27,12 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'renovate[bot]' &&
       github.event.pull_request.user.login != 'dependabot[bot]'
+    # One app, so one group across every PR: a newer deploy supersedes an older one.
+    # On the job, not the workflow: a workflow-level group would let any run whose
+    # job the `if:` skips (an unlabeled PR's push, another label) cancel a deploy.
+    concurrency:
+      group: preview
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
