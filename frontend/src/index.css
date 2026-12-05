@@ -593,6 +593,31 @@ button {
   outline: var(--focus);
   outline-offset: 2px;
 }
+.site-footer .source-badge {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+  padding: var(--s1) var(--s3);
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--bd);
+  box-shadow: var(--shadow-hard);
+  font-family: var(--font-display);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  transition: transform var(--dur) ease;
+}
+/* color restated: .site-footer a:hover outranks the base rule and would turn it orange */
+.site-footer .source-badge:hover {
+  background: var(--paper-dark);
+  color: var(--ink);
+  transform: translate(-1px, -1px);
+}
 
 /* ---- Save / Share actions ---- */
 .loadout-actions {
