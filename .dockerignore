@@ -11,7 +11,7 @@
 !frontend
 frontend/node_modules
 frontend/dist
-# Vite would load these into `pnpm build` and inline any VITE_* value into the
+# Vite would load these into `bun run build` and inline any VITE_* value into the
 # public bundle.
 frontend/.env*
 # A runtime cache; prod starts it empty (see Dockerfile).

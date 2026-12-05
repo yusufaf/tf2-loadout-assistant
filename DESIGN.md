@@ -150,6 +150,7 @@ Layout constants: app caps at `1180px` centered; the bench is a `1fr 340px` grid
 | Chat bubble | `.chat-msg.user` / `.chat-msg.bot` | User: paper-dark, right-indented. Bot: paper-lit, blu left border |
 | Suggestion chip | `.chat-chip` | `.clash` modifier same stamp/blush treatment as `.slot.clash` |
 | Primary action button | `.save-btn`, `.share-btn`, `.chat-equip`, `.handoff` | 2px ink border + hard shadow; fill communicates role (gold = save-ish, blu = navigate/equip) |
+| Source link | `.source-badge` | Footer sticker linking to the repo: the `.chat-key-secondary` box (paper fill, `--paper-dark` hover) plus `--shadow-hard` and the `.class-chip` hover lift. It's an `<a>`, so it sets `font-family` itself (the `button` base rule doesn't reach anchors). Inline GitHub mark via `currentColor`, no asset or CSP change |
 | Steam sign-in | `.steam-signin` | Deliberate exception to the token system: Valve's official "Sign in through Steam" image (`frontend/public/steam/sits_01.png`), which Valve asks OpenID sites to use (steamcommunity.com/dev). Don't restyle it into a blu `.handoff`-family button, and don't recolor, filter or scale the image; only the focus ring is ours |
 
 When you need a new interactive element, start from the closest entry above and change only what genuinely differs — a new one-off class is a last resort.
@@ -180,7 +181,7 @@ In-universe Mann Co. register in labels and status copy: "Try it on before you t
 ## Known gaps
 
 - No dark mode.
-- No visual regression test — the frontend test suite (`pnpm test`) covers only pure logic modules (`filters.ts`, `conflicts.ts`); there is no DOM environment. Visual changes must be checked with real screenshots.
+- No visual regression test — the frontend test suite (`bun run test`) covers only pure logic modules (`filters.ts`, `conflicts.ts`); there is no DOM environment. Visual changes must be checked with real screenshots.
 - Item-quality colors are reserved but not wired to any data.
 - Social preview baseline is done (static `og:image` card, manifest, favicon
   PNG/ICO, `robots.txt`, a one-URL `sitemap.xml` — see `frontend/index.html`), but

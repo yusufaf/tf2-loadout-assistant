@@ -22,7 +22,7 @@ uv run pytest --live                      # also runs tests that hit real APIs
 uv run tf2-loadout-refresh                # rebuild .cache/ (needs STEAM_API_KEY + BACKPACK_TF_API_KEY)
 gh workflow run deploy.yml                # refresh data + deploy main's newest green commit (needs the production env secrets)
 
-cd frontend && pnpm install && pnpm dev   # http://localhost:5173
+cd frontend && bun install && bun run dev   # http://localhost:5173
 ```
 
 `tf2-wiki-mcp` is an editable path dependency (`[tool.uv.sources]` → `../tf2-wiki-mcp`). That sibling repo must exist next to this one or `uv sync` fails. Changes to it are picked up live. The Docker image can't see the sibling, so it installs everything else with `uv sync --frozen` and `tf2-wiki-mcp` from PyPI at the exact version `uv.lock` records: publish that version to PyPI before you `fly deploy` a lock that bumps it (the build fails otherwise; in `deploy.yml` too, where the run goes red and prod is untouched), and unreleased sibling edits that keep the same version never reach prod.
@@ -83,7 +83,7 @@ cd frontend && pnpm install && pnpm dev   # http://localhost:5173
 
 Agent tests drive Pydantic AI's `TestModel` / `FunctionModel`, and a session fixture pins `ALLOW_MODEL_REQUESTS = False` so no test can reach a provider by accident. Do not remove that fixture. `*_live.py` test modules and `@pytest.mark.live` cases are skipped unless `--live` is passed.
 
-The frontend has its own suite: `cd frontend && pnpm test` (Vitest). It covers the pure modules (`conflicts.ts`, `filters.ts`, `backpack.ts`, `signInCheck.ts`, `savedLoadouts.ts`, `shareLink.ts`, `urlParams.ts`), `llmKey.ts`, `chatSession.ts` and `signOut.ts` against a fake `localStorage` (`signOut.ts`'s cross-tab broadcast against Node's real `BroadcastChannel`), `remoteLoadouts.ts` with injected API calls, and `api.ts` against a stubbed `fetch`. Outside `src/`, `vite.config.test.ts` pins the build's `assetsInlineLimit: 0`. There is no DOM environment and no component test; keep logic out of components so it stays that way. `backpack.ts` is the example: the backpack read's states (signed out, loading, failed, loaded, a refresh in flight or failed) and their reload rules live there as pure functions, and `App.tsx` only stores the state and fires the fetch.
+The frontend has its own suite: `cd frontend && bun run test` (Vitest). It covers the pure modules (`conflicts.ts`, `filters.ts`, `backpack.ts`, `signInCheck.ts`, `savedLoadouts.ts`, `shareLink.ts`, `urlParams.ts`), `llmKey.ts`, `chatSession.ts` and `signOut.ts` against a fake `localStorage` (`signOut.ts`'s cross-tab broadcast against Node's real `BroadcastChannel`), `remoteLoadouts.ts` with injected API calls, and `api.ts` against a stubbed `fetch`. Outside `src/`, `vite.config.test.ts` pins the build's `assetsInlineLimit: 0`. There is no DOM environment and no component test; keep logic out of components so it stays that way. `backpack.ts` is the example: the backpack read's states (signed out, loading, failed, loaded, a refresh in flight or failed) and their reload rules live there as pure functions, and `App.tsx` only stores the state and fires the fetch.
 
 ## Conventions
 
