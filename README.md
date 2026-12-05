@@ -95,6 +95,18 @@ workflow, and the workflow can't tell the difference). `FLY_API_TOKEN` is an app
 - By hand from a clean clone: `uv run tf2-loadout-refresh`, then
   `fly deploy --build-arg GIT_SHA=$(git rev-parse HEAD)`. A laptop's `.cache/` can be older
   than production's, so always refresh first.
+- A merge doesn't deploy itself: it ships at the next scheduled run, up to 8 hours later.
+  Dispatch a run to ship it sooner.
+- The refresh gates every deploy, so while Steam or backpack.tf is down (exit 5) or a
+  validation failure (exit 3) is unresolved, no code ships either. For an urgent code fix
+  during an outage, deploy by hand from a checkout whose `.cache/` is at least as new as
+  production's (compare `/healthz`'s `data` ages).
+- Only one run can wait behind the one in progress: a newer one replaces it. A dispatch
+  (say `force=true`) queued behind a running deploy can be dropped for the next scheduled
+  run, so dispatch once nothing is running.
+- GitHub turns off scheduled workflows after 60 days without repository activity, with no
+  alert. Renovate's merges normally keep the repo active; if prices go stale, check that the
+  workflow is still enabled under Actions.
 
 ## Tests
 

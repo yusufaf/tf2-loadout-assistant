@@ -20,7 +20,7 @@ uv run tf2-loadout-api                    # http://127.0.0.1:8000
 uv run pytest                             # unit tests; never reaches a model or external API
 uv run pytest --live                      # also runs tests that hit real APIs
 uv run tf2-loadout-refresh                # rebuild .cache/ (needs STEAM_API_KEY + BACKPACK_TF_API_KEY)
-gh workflow run deploy.yml                # refresh data + deploy main's newest green commit (needs the production env secrets)
+gh workflow run deploy.yml                # refresh data + deploy main's newest green commit (needs the production env secrets); merges otherwise ship at the next 8-hourly run
 
 cd frontend && bun install && bun run dev   # http://localhost:5173
 ```

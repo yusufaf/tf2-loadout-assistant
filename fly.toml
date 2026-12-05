@@ -27,7 +27,7 @@ primary_region = 'lax'
   # BACKPACK_TF_API_KEY is never a Fly secret — `tf2-loadout-refresh` uses it to
   # rebuild .cache/, locally or as a `production`-environment secret of the
   # deploy workflow, never the running app.
-  # STEAM_API_KEY does that same refresh job too, but is ALSO a runtime
+  # STEAM_API_KEY is used by that same refresh job too, but is ALSO a runtime
   # secret once Steam sign-in is enabled (it's the same key, used differently).
   # Sign-in is optional like chat: /healthz reports "auth": false without it.
   #   fly secrets set --app tf2-loadout-af \

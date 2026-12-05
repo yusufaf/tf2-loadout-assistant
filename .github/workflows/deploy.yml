@@ -164,14 +164,23 @@ jobs:
           GIT_SHA: ${{ needs.refresh.outputs.sha }}
         run: flyctl deploy --remote-only --build-arg GIT_SHA="$GIT_SHA"
       # Fails the run if the new machine isn't serving this commit with fresh prices.
-      # The age relies on the builder keeping COPY mtimes, as /healthz does.
+      # The age relies on the builder keeping COPY mtimes, as /healthz does. Polled,
+      # because the first 200 can still come from a machine the deploy hasn't swapped.
       - name: Check /healthz
         env:
           GIT_SHA: ${{ needs.refresh.outputs.sha }}
         run: |
-          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 \
-            https://tf2.yusufaf.dev/healthz > "$RUNNER_TEMP/healthz.json"
-          jq '{git_sha, data, prices_as_of}' "$RUNNER_TEMP/healthz.json"
-          jq -e --arg sha "$GIT_SHA" \
-            '.git_sha == $sha and .data.prices.age_seconds < 3600' \
-            "$RUNNER_TEMP/healthz.json" > /dev/null
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS --retry 5 --retry-all-errors --retry-delay 10 \
+                https://tf2.yusufaf.dev/healthz > "$RUNNER_TEMP/healthz.json" &&
+              jq -e --arg sha "$GIT_SHA" \
+                '.git_sha == $sha and .data.prices.age_seconds < 3600' \
+                "$RUNNER_TEMP/healthz.json" > /dev/null; then
+              jq '{git_sha, data, prices_as_of}' "$RUNNER_TEMP/healthz.json"
+              exit 0
+            fi
+            sleep 10
+          done
+          jq '{git_sha, data, prices_as_of}' "$RUNNER_TEMP/healthz.json" || true
+          echo "::error::/healthz is not serving $GIT_SHA with prices under an hour old"
+          exit 1
