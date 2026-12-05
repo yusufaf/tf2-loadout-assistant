@@ -1,0 +1,95 @@
+name: PR preview
+
+# Deploys a labeled PR to the one shared preview app, tf2-loadout-af-preview, so
+# the full stack (Steam sign-in included) can be clicked through before merging.
+# Last deploy wins: the PR's "View deployment" button and /healthz's git_sha say
+# which PR the app is serving. Setup and limits are in CLAUDE.md.
+on:
+  pull_request:
+    types: [labeled, synchronize]
+    paths:
+      - "src/**"
+      - "frontend/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "fly.toml"
+      - ".github/workflows/preview.yml"
+
+permissions:
+  contents: read
+
+# One app, so one group across every PR: a newer deploy supersedes an older one.
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  # Not named backend or frontend: those are CI's required checks.
+  preview:
+    # Labeled just now, or pushed to while labeled; same-repo only (forks get no
+    # secrets); bots skipped by PR author, not actor, so a human pushing onto a
+    # Renovate branch doesn't hand its dependency bumps the token.
+    if: >-
+      (
+        (github.event.action == 'labeled' && github.event.label.name == 'preview') ||
+        (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'preview'))
+      ) &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'renovate[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: preview
+      url: https://tf2-loadout-af-preview.fly.dev
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      # The newest data deploy.yml saved on main: a PR run can restore caches made
+      # on the default branch, so this job holds no Steam or backpack.tf key. A PR
+      # that bumps CACHE_VERSION gets the old format and fails /healthz below.
+      - name: Restore main's data cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/schema_items.json
+            .cache/equip.json
+            .cache/prices.json
+          key: tf2-data-v1-preview
+          restore-keys: tf2-data-v1-
+          fail-on-cache-miss: true
+      # master, not the 1.5 release: 1.5's setup-flyctl still runs on node20.
+      - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master 2026-10-30
+      # -a is load-bearing: fly.toml names the production app. The build runs on
+      # Fly's remote builder, so no dependency code runs next to the token.
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_PREVIEW_API_TOKEN }}
+          GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: flyctl deploy -a tf2-loadout-af-preview --remote-only --ha=false --build-arg GIT_SHA="$GIT_SHA"
+      - name: Check /healthz
+        env:
+          GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS --retry 5 --retry-all-errors --retry-delay 10 \
+                https://tf2-loadout-af-preview.fly.dev/healthz > "$RUNNER_TEMP/healthz.json" &&
+              jq -e --arg sha "$GIT_SHA" '.git_sha == $sha' \
+                "$RUNNER_TEMP/healthz.json" > /dev/null; then
+              jq '{git_sha, data, auth, prices_as_of}' "$RUNNER_TEMP/healthz.json"
+              exit 0
+            fi
+            sleep 10
+          done
+          jq '{git_sha, data, auth, prices_as_of}' "$RUNNER_TEMP/healthz.json" || true
+          echo "::error::the preview is not serving $GIT_SHA"
+          exit 1
