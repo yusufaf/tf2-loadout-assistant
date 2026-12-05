@@ -70,6 +70,44 @@ place; `--catalog-if-changed` keeps the catalog when Valve's items_game hasn't c
 the API exits with a `StaleCacheError`, the cache predates the current format: run the
 refresh.
 
+### Deploys
+
+`.github/workflows/deploy.yml` refreshes the data and deploys at 00:23, 08:23 and 16:23 UTC,
+and on demand with `gh workflow run deploy.yml`. Each run targets main's newest commit whose
+CI passed. Its `refresh` job restores the previous `.cache/` from the Actions cache, runs
+`tf2-loadout-refresh --catalog-if-changed` (retrying a failed fetch, exit 5, twice) and saves
+the result; its `deploy` job restores exactly that cache, runs `fly deploy --remote-only` with
+`GIT_SHA`, and checks that `/healthz` serves that commit with prices under an hour old. They
+are separate jobs so the Fly token and the API keys never share a runner.
+
+One-time setup: create a `production` environment whose deployment branches are limited to
+`main` and no required reviewers or wait timer (both jobs use it, and a scheduled run has
+nobody to approve it), and put `STEAM_API_KEY`, `BACKPACK_TF_API_KEY` and `FLY_API_TOKEN` on
+it rather than as repository secrets (a repository secret is readable from any branch's
+workflow, and the workflow can't tell the difference). `FLY_API_TOKEN` is an app-scoped deploy token from
+`fly tokens create deploy -a tf2-loadout-af`, not a personal `fly auth token`.
+
+- Exit 3 (validation failed) needs a human: once the swing is confirmed real, dispatch with
+  `-f force=true`. `-f deploy=false` refreshes and saves the cache without deploying.
+- A failed deploy: "Re-run all jobs" or dispatch a new run. Re-running only the `deploy` job
+  works within 30 minutes of its refresh; after that it refuses, since it would ship that
+  run's older commit and prices.
+- By hand from a clean clone: `uv run tf2-loadout-refresh`, then
+  `fly deploy --build-arg GIT_SHA=$(git rev-parse HEAD)`. A laptop's `.cache/` can be older
+  than production's, so always refresh first.
+- A merge doesn't deploy itself: it ships at the next scheduled run, up to 8 hours later.
+  Dispatch a run to ship it sooner.
+- The refresh gates every deploy, so while Steam or backpack.tf is down (exit 5) or a
+  validation failure (exit 3) is unresolved, no code ships either. For an urgent code fix
+  during an outage, deploy by hand from a checkout whose `.cache/` is at least as new as
+  production's (compare `/healthz`'s `data` ages).
+- Only one run can wait behind the one in progress: a newer one replaces it. A dispatch
+  (say `force=true`) queued behind a running deploy can be dropped for the next scheduled
+  run, so dispatch once nothing is running.
+- GitHub turns off scheduled workflows after 60 days without repository activity, with no
+  alert. Renovate's merges normally keep the repo active; if prices go stale, check that the
+  workflow is still enabled under Actions.
+
 ## Tests
 
 ```sh
