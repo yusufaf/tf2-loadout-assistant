@@ -1,6 +1,7 @@
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
 import { MAX_EQUIPPED } from "./conflicts";
+import { buildPath } from "./routes";
 
 interface SharePayload {
   c: string; // class
@@ -48,5 +49,5 @@ export function decodeLoadout(param: string): SharedBuild | null {
 }
 
 export function shareUrl(cls: string, items: Cosmetic[]): string {
-  return `${location.origin}${location.pathname}?build=${encodeLoadout(cls, items)}`;
+  return `${location.origin}${buildPath(encodeLoadout(cls, items))}`;
 }

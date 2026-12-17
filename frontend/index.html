@@ -40,8 +40,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- Umami analytics — self-hosted, cookieless. See C:\Projects\umami-flyio. -->
-    <script defer src="https://analytics.yusufaf.dev/s.js" data-website-id="274397a5-52cf-4b73-880f-ccd2eeba305a" data-domains="tf2.yusufaf.dev"></script>
+    <!-- Umami analytics — self-hosted, cookieless. See C:\Projects\umami-flyio.
+         data-exclude-search: the search box rewrites ?q= as you type, and every
+         distinct URL would otherwise count as a pageview. -->
+    <script defer src="https://analytics.yusufaf.dev/s.js" data-website-id="274397a5-52cf-4b73-880f-ccd2eeba305a" data-domains="tf2.yusufaf.dev" data-exclude-search="true"></script>
     <title>TF2 Loadout Assistant</title>
   </head>
   <body>

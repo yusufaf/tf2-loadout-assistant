@@ -22,7 +22,6 @@ from urllib.parse import quote_from_bytes, urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, ValidationError, field_validator
 from pydantic_ai.messages import (
     ModelMessage,
@@ -34,6 +33,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_core import to_jsonable_python
 from starlette.datastructures import Headers
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -75,6 +75,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
+from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,39 @@ class RequestBodyLimit:
             return message
 
         await self.app(scope, limited_receive, send)
+
+
+class CompressResponses:
+    """Starlette's ``GZipMiddleware``, minus the responses it would break or waste.
+
+    - ``/chat/stream``: ``GZipResponder`` writes each streamed chunk into a GzipFile and
+      reads the buffer back without flushing, so the advisor's small NDJSON progress
+      lines would sit in zlib until the turn ends.
+    - A request carrying ``Range``: ``FileResponse`` answers it with a 206 whose
+      ``Content-Range`` offsets describe the uncompressed file, and gzip would not
+      rewrite them.
+    - Already-compressed file types, where gzip only spends CPU.
+
+    Plain ASGI for the same reason as CanonicalHostRedirect.
+    """
+
+    UNCOMPRESSED_PATHS = frozenset({"/chat/stream"})
+    UNCOMPRESSED_SUFFIXES = (".png", ".ico", ".woff", ".woff2")
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500, compresslevel: int = 6) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] == "http"
+            and scope["path"] not in self.UNCOMPRESSED_PATHS
+            and not scope["path"].endswith(self.UNCOMPRESSED_SUFFIXES)
+            and "range" not in Headers(scope=scope)
+        ):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
 
 
 class PriceOut(BaseModel):
@@ -398,6 +432,7 @@ def create_app(
     limits: RateLimits | None = None,
     client_ip_header: str | None = None,
     build_info: BuildInfo | None = None,
+    frontend_dist: Path | None = None,
 ) -> FastAPI:
     app = _SecuredFastAPI(title="TF2 Loadout Assistant")
     canonical = urlsplit(public_base_url) if public_base_url else None
@@ -412,6 +447,9 @@ def create_app(
     # Added first so it's innermost: its 413 passes through CORS and the session like
     # any other error, and a wrong-host POST still gets the redirect first.
     app.add_middleware(RequestBodyLimit)
+    # Inside every limit and redirect, so only responses that actually go out are
+    # compressed; RequestBodyLimit stays innermost.
+    app.add_middleware(CompressResponses)
     if limits is not None:
         app.add_middleware(
             ChatConcurrencyLimit,
@@ -866,10 +904,14 @@ def create_app(
     # Serves the built frontend at the same origin as the API, so tf2.yusufaf.dev
     # needs no CORS config and no separate static host. Mounted last so it never
     # shadows the API routes above — Starlette matches explicit paths before a
-    # Mount. html=True serves index.html for "/"; there's no client-side router
-    # to fall back for, so a plain static mount is enough.
-    if FRONTEND_DIST.is_dir():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    # Mount. SpaFiles falls back to index.html only for the client's own routes
+    # (see spa.py), so an unknown path keeps the JSON 404.
+    if frontend_dist is not None:
+        app.mount(
+            "/",
+            SpaFiles(frontend_dist, known_item=lambda d: catalog.get(d) is not None),
+            name="frontend",
+        )
 
     return app
 
@@ -940,6 +982,7 @@ def main() -> None:
         public_base_url=auth_settings.public_base_url,
         limits=RateLimits(),
         build_info=build_info,
+        frontend_dist=FRONTEND_DIST if FRONTEND_DIST.is_dir() else None,
         # Not request.client: with forwarded_allow_ips="*" uvicorn reports the leftmost
         # X-Forwarded-For entry, which the client chose. Fly overwrites Fly-Client-IP.
         client_ip_header=FLY_CLIENT_IP_HEADER if os.environ.get("FLY_APP_NAME") else None,

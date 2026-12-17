@@ -19,7 +19,8 @@ export default defineConfig({
       '/chat': 'http://127.0.0.1:8000',
       '/loadout': 'http://127.0.0.1:8000',
       '/healthz': 'http://127.0.0.1:8000',
-      '/me': 'http://127.0.0.1:8000',
+      // Trailing slash: keys match as a plain prefix, and a bare '/me' also takes /medic.
+      '/me/': 'http://127.0.0.1:8000',
     },
   },
 })
