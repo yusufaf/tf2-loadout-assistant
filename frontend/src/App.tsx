@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchCosmetic,
   fetchCosmetics,
   fetchConflicts,
   fetchConflictMatrix,
@@ -43,6 +44,20 @@ import { useSavedLoadouts } from "./useSavedLoadouts";
 import { mergeFresh } from "./savedLoadouts";
 import { decodeLoadout, shareUrl, type SharedBuild } from "./shareLink";
 import { withoutParam } from "./urlParams";
+import {
+  NO_LOADOUT,
+  benchPath,
+  buildPath,
+  initialView,
+  itemClass,
+  itemPath,
+  parseRoute,
+  settleLanding,
+  urlPath,
+  withPath,
+  type Landing,
+  type Route,
+} from "./routes";
 import ChatPanel from "./ChatPanel";
 import {
   catchUpWithSignOut,
@@ -61,9 +76,19 @@ import {
   type SignInState,
 } from "./signInCheck";
 
-// The tray's initial value. Every edit makes a new array, so identity with this means
-// untouched, even when an edit has emptied the tray again.
-const NO_LOADOUT: Cosmetic[] = [];
+// History writes from typing wait this long, as the grid's fetch does: each URL is an
+// analytics pageview and browsers rate-cap history calls.
+const URL_SYNC_MS = 200;
+
+// WebKit and Firefox throw SecurityError past their history rate cap; uncaught in an
+// effect, that would reach ErrorBoundary and blank the bench. The next write catches up.
+function writeUrl(method: "pushState" | "replaceState", target: string): void {
+  try {
+    history[method](method === "pushState" ? null : history.state, "", target);
+  } catch {
+    // rate-capped: dropped on purpose
+  }
+}
 
 // The browser reads an export's blob URL after click() returns, so revoking it in the
 // same tick can cancel the download. 40 s is FileSaver.js's value for the same race.
@@ -72,8 +97,15 @@ const EXPORT_URL_LIFETIME_MS = 40_000;
 const BENCH_UNREACHABLE = "Can't reach the bench. Is the API running?";
 
 export default function App() {
-  const [cls, setCls] = useState("Spy");
-  const [query, setQuery] = useState("");
+  // The URL the page was opened at, read once. Later URL changes come from this tab
+  // (the sync effect, `changeClass`) or from Back/Forward (`arrive`).
+  const [route] = useState<Route>(() => parseRoute(location));
+  const [view] = useState(() => initialView(route));
+  const [cls, setCls] = useState(view.cls);
+  const [query, setQuery] = useState(view.query);
+  // The item, shared build or home page the URL still shows; null once the bench has
+  // moved on and the URL is the plain `/<class>?q=` (rules in routes.ts).
+  const [landing, setLanding] = useState<Landing | null>(view.landing);
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
   const [status, setStatus] = useState("Loading the backpack…");
   const [loadout, setLoadout] = useState<Cosmetic[]>(NO_LOADOUT);
@@ -89,10 +121,18 @@ export default function App() {
   useLayoutEffect(() => {
     clsRef.current = cls;
   }, [cls]);
+  // And for the item loader, which yields to a search typed while it was in flight.
+  const queryRef = useRef(query);
+  useLayoutEffect(() => {
+    queryRef.current = query;
+  }, [query]);
+  const urlTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [sharedLoading, setSharedLoading] = useState(false);
-  // The link a failed lookup was for, kept so its note can Retry: the param is already
-  // gone from the URL.
-  const [sharedFailed, setSharedFailed] = useState<SharedBuild | null>(null);
+  // The link a failed lookup was for, kept so its note can Retry: the URL may have moved
+  // on since.
+  const [sharedFailed, setSharedFailed] = useState<{ build: SharedBuild; path: string } | null>(
+    null
+  );
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [matrix, setMatrix] = useState<ConflictMatrix>({});
@@ -245,21 +285,42 @@ export default function App() {
       .catch(() => {});
   }, [apiRetry]);
 
-  // Load a shared build from ?build=... once on mount, then strip the param. It tracks
-  // its own loading flag rather than `status`, which belongs to the cosmetics grid --
-  // sharing it let this effect blank the grid's loading message mid-fetch. A failed
-  // lookup keeps the decoded link for its note's Retry (`loadShared`).
+  // Open what the URL names, once: a shared build's lookup or an item's. The ref, not
+  // an empty deps array alone: StrictMode runs mount effects twice, and a second
+  // `loadShared` would trip its own "Kept your changes" check.
+  const arrived = useRef(false);
   useEffect(() => {
-    const param = new URLSearchParams(location.search).get("build");
-    if (!param) return;
-    history.replaceState(null, "", withoutParam(location, "build"));
-    const decoded = decodeLoadout(param);
-    if (!decoded) {
-      pinNote("That share link is broken or out of date.");
-      return;
-    }
-    loadShared(decoded);
+    if (arrived.current) return;
+    arrived.current = true;
+    arrive(route, true);
+  }, [route]);
+
+  // Back/Forward. A history write still pending for the entry just left must not land
+  // on the popped one.
+  useEffect(() => {
+    const onPop = () => {
+      clearTimeout(urlTimer.current);
+      arrive(parseRoute(location), false);
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
   }, []);
+
+  // Keep the URL on the bench. The landing settles during render, on live state (React's
+  // "adjust state when other state changes" pattern: no extra committed render); only
+  // the history write waits, so typing a search makes one entry, not one per key.
+  const held = settleLanding(landing, { cls, query, loadout });
+  if (held !== landing) setLanding(held);
+  const target = urlPath(held, { cls, query, loadout });
+  useEffect(() => {
+    urlTimer.current = setTimeout(() => {
+      const next = withPath(location, target);
+      if (next !== location.pathname + location.search + location.hash) {
+        writeUrl("replaceState", next);
+      }
+    }, URL_SYNC_MS);
+    return () => clearTimeout(urlTimer.current);
+  }, [target]);
 
   // Load cosmetics whenever class or (debounced) query changes.
   useEffect(() => {
@@ -377,8 +438,14 @@ export default function App() {
       void refreshShown(prev.loadout, token, "Couldn't refresh prices — showing the earlier copy.");
     }
   }
+  // The only path that adds a history entry, so Back means "previous class". The entry
+  // being left is settled first: a pending ?q= write is flushed, and an item or build
+  // URL becomes a plain bench, so Back never re-runs a lookup over the tray.
   function changeClass(c: string) {
     if (c === cls) return;
+    clearTimeout(urlTimer.current);
+    writeUrl("replaceState", withPath(location, held?.kind === "home" ? "/" : benchPath(cls, query)));
+    writeUrl("pushState", withPath(location, benchPath(c, query)));
     setCls(c);
     // Switching back later must not revive an Undo that would also revert the class.
     setAdvisorUndo(null);
@@ -391,12 +458,57 @@ export default function App() {
     saved.save(name, cls, loadout);
   }
 
-  // The shared link's lookup, at mount and from its failure note's Retry. A result lands
+  // Open a URL: at mount (state already starts from its view) or on Back/Forward.
+  // Setters and refs only, like `loadShared`, since the effects that call it bind the
+  // first render's copy.
+  function arrive(to: Route, mount: boolean) {
+    const next = initialView(to);
+    if (!mount) {
+      setCls(next.cls);
+      setQuery(next.query);
+      setLanding(next.landing);
+      setAdvisorUndo(null);
+    }
+    if (next.badBuild) pinNote("That share link is broken or out of date.");
+    if (to.kind === "build") {
+      // A link from before /b/: the sync effect moves it there.
+      if (new URLSearchParams(location.search).has("build")) {
+        writeUrl("replaceState", withoutParam(location, "build"));
+      }
+      const decoded = decodeLoadout(to.payload);
+      if (decoded) loadShared(decoded, buildPath(to.payload));
+    } else if (to.kind === "item") {
+      // The view's values, not the refs: on Back/Forward those still hold the bench
+      // being left until the next commit.
+      openItem(to.defindex, next.cls, next.query);
+    }
+  }
+
+  // An item URL opens the bench on a class that can wear it, searched to its name,
+  // unless the player has already changed class or search. A failure keeps the URL, so
+  // a reload retries it; a 404 and being offline look the same here.
+  function openItem(defindex: number, startCls: string, startQuery: string) {
+    fetchCosmetic(defindex)
+      .then((item) => {
+        if (clsRef.current !== startCls || queryRef.current !== startQuery) return;
+        const c = itemClass(item, startCls);
+        setCls(c);
+        setQuery(item.name);
+        setAdvisorUndo(null);
+        setLanding({ kind: "item", path: itemPath(item), cls: c, query: item.name });
+      })
+      .catch(() => pinNote("Couldn't open that item. It may no longer be in the catalog."));
+  }
+
+  // The shared link's lookup, at arrival and from its failure note's Retry. A result lands
   // only on the bench as it was when the lookup started: an edit made meanwhile wins.
   // Setters and refs only (no `changeClass`, which reads `cls`), so the mount effect can
-  // call it without depending on render state.
-  function loadShared(build: SharedBuild) {
+  // call it without depending on render state. It tracks its own loading flag rather
+  // than `status`, which belongs to the cosmetics grid. The URL shows `path` until the
+  // bench moves off the build.
+  function loadShared(build: SharedBuild, path: string) {
     const base = loadoutRef.current;
+    setLanding({ kind: "build", path, cls: build.cls, loadout: base });
     setCls(build.cls);
     // As `changeClass`: an Undo would also revert the class.
     setAdvisorUndo(null);
@@ -411,13 +523,14 @@ export default function App() {
           return;
         }
         setLoadout(items);
+        setLanding((l) => (l?.kind === "build" && l.path === path ? { ...l, loadout: items } : l));
         if (missing.length) {
           pinNote(
             `${missing.length} item${missing.length === 1 ? "" : "s"} from this link couldn't be found in the catalog.`
           );
         }
       })
-      .catch(() => setSharedFailed(build))
+      .catch(() => setSharedFailed({ build, path }))
       .finally(() => setSharedLoading(false));
   }
 
@@ -740,7 +853,7 @@ export default function App() {
             <p className="share-note" role="alert">
               Couldn't load the shared loadout.{" "}
               {loadout.length === 0 ? (
-                <button type="button" onClick={() => loadShared(sharedFailed)}>
+                <button type="button" onClick={() => loadShared(sharedFailed.build, sharedFailed.path)}>
                   Retry
                 </button>
               ) : (
