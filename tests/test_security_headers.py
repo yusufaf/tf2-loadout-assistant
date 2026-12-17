@@ -390,6 +390,6 @@ def test_built_fonts_are_served_with_a_font_type():
     fonts = sorted((FRONTEND / "dist" / "assets").glob("*.woff2"))
     if not fonts:
         pytest.skip("dist not built")
-    r = TestClient(_app()).get(f"/assets/{fonts[0].name}")
+    r = TestClient(_app(frontend_dist=FRONTEND / "dist")).get(f"/assets/{fonts[0].name}")
     assert r.status_code == 200
     assert r.headers["content-type"] == "font/woff2"
