@@ -1,0 +1,294 @@
+"""The built frontend: SPA route fallback, Cache-Control, and response compression."""
+
+from __future__ import annotations
+
+import gzip
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tf2_loadout.api import CompressResponses, create_app
+from tf2_loadout.catalog import ALL_CLASSES, CatalogService
+from tf2_loadout.models import Cosmetic
+from tf2_loadout.pricing import PricingService
+from tf2_loadout.spa import IMMUTABLE, REVALIDATE, cache_control, spa_status
+
+INDEX = b'<!doctype html><div id="root"></div>'
+ASSET_JS = b"export const answer = () => 42;\n" * 64
+FONT = bytes(range(256)) * 4
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
+
+
+@pytest.fixture
+def dist(tmp_path: Path) -> Path:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "classes").mkdir()
+    (tmp_path / "index.html").write_bytes(INDEX)
+    (tmp_path / "assets" / "index-abc123.js").write_bytes(ASSET_JS)
+    (tmp_path / "assets" / "font-abc.woff2").write_bytes(FONT)
+    (tmp_path / "favicon.svg").write_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (tmp_path / "classes" / "spy.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    return tmp_path
+
+
+def _catalog(count: int = 1) -> CatalogService:
+    items = [Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",), "misc", "img1")]
+    items += [
+        Cosmetic(100 + i, f"Filler Hat {i}", frozenset({"hat"}), ("Spy",), "misc", f"img{i}")
+        for i in range(count - 1)
+    ]
+    return CatalogService(items)
+
+
+def _client(dist: Path | None, count: int = 1) -> TestClient:
+    return TestClient(create_app(_catalog(count), PricingService({}), frontend_dist=dist))
+
+
+def _is_index(r) -> bool:
+    return r.content == INDEX and r.headers["content-type"].startswith("text/html")
+
+
+def test_root_serves_index_with_no_cache(dist):
+    r = _client(dist).get("/")
+    assert r.status_code == 200
+    assert _is_index(r)
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+@pytest.mark.parametrize("cls", ALL_CLASSES)
+def test_each_class_path_serves_index(dist, cls):
+    r = _client(dist).get(f"/{cls.lower()}")
+    assert r.status_code == 200
+    assert _is_index(r)
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+def test_capitalised_class_path_is_not_a_route(dist):
+    r = _client(dist).get("/Spy")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
+
+
+@pytest.mark.parametrize("path", ["/item/1-spy-fedora", "/item/1"])
+def test_item_path_with_and_without_name_serves_index(dist, path):
+    r = _client(dist).get(path)
+    assert r.status_code == 200
+    assert _is_index(r)
+
+
+def test_unknown_item_serves_index_with_404(dist):
+    r = _client(dist).get("/item/999-nope")
+    assert r.status_code == 404
+    assert _is_index(r)
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+def test_non_numeric_item_is_not_a_route(dist):
+    r = _client(dist).get("/item/abc")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
+
+
+@pytest.mark.parametrize("path", ["/b/eyJjIjoiU3B5IiwiZCI6WzFdfQ", "/b/1/spy/x"])
+def test_build_path_serves_index(dist, path):
+    r = _client(dist).get(path)
+    assert r.status_code == 200
+    assert _is_index(r)
+
+
+@pytest.mark.parametrize("path", ["/nope", "/b/", "/item/"])
+def test_unknown_path_keeps_json_404(dist, path):
+    r = _client(dist).get(path)
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
+
+
+def test_api_routes_still_win(dist):
+    client = _client(dist)
+    assert client.get("/healthz").json()["status"] == "ok"
+    assert client.get("/cosmetics").json()["items"][0]["defindex"] == 1
+
+
+def test_hashed_assets_are_immutable(dist):
+    r = _client(dist).get("/assets/index-abc123.js")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == IMMUTABLE
+
+
+def test_public_files_get_no_cache_control_header(dist):
+    r = _client(dist).get("/favicon.svg")
+    assert r.status_code == 200
+    assert "cache-control" not in r.headers
+    assert "etag" in r.headers
+
+
+def test_spa_fallback_revalidates_to_304(dist):
+    client = _client(dist)
+    first = client.get("/spy")
+    r = client.get("/spy", headers={"If-None-Match": first.headers["etag"]})
+    assert r.status_code == 304
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+def test_spa_fallback_rejects_post(dist):
+    r = _client(dist).post("/spy", headers={"Origin": "http://testserver"})
+    assert r.status_code == 405
+
+
+def test_spa_fallback_carries_security_headers(dist):
+    r = _client(dist).get("/spy")
+    assert "content-security-policy" in r.headers
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_no_dist_means_no_frontend():
+    client = _client(None)
+    assert client.get("/spy").status_code == 404
+    assert client.get("/").status_code == 404
+
+
+def _known(defindex: int) -> bool:
+    return defindex == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/spy", 200),
+        ("/heavy", 200),
+        ("/Spy", None),
+        ("/spy/", None),
+        ("/item/1", 200),
+        ("/item/1-spy-fedora", 200),
+        ("/item/2-other", 404),
+        ("/item/0", None),
+        ("/item/01", None),
+        ("/item/12345678901", None),
+        ("/item/abc", None),
+        ("/item/1/x", None),
+        ("/item/1\u0662", None),
+        ("/b/eyJ", 200),
+        ("/b/a/b", 200),
+        ("/b/", None),
+        ("/b", None),
+        ("/", None),
+        ("/nope", None),
+    ],
+)
+def test_spa_status(path, status):
+    assert spa_status(path, _known) == status
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected"),
+    [
+        ("index.html", REVALIDATE),
+        ("assets/index-abc123.js", IMMUTABLE),
+        ("assets/font-abc.woff2", IMMUTABLE),
+        ("favicon.svg", None),
+        ("classes/spy.png", None),
+    ],
+)
+def test_cache_control(relative, expected):
+    assert cache_control(relative) == expected
+
+
+def test_large_json_is_gzipped(dist):
+    r = _client(dist, count=40).get("/cosmetics?limit=0", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200
+    assert r.headers["content-encoding"] == "gzip"
+    assert "accept-encoding" in r.headers["vary"].lower()
+    assert len(r.json()["items"]) == 40
+
+
+def test_hashed_asset_is_gzipped(dist):
+    r = _client(dist).get("/assets/index-abc123.js", headers={"Accept-Encoding": "gzip"})
+    assert r.headers["content-encoding"] == "gzip"
+    assert r.content == ASSET_JS
+
+
+def test_already_compressed_files_are_not_gzipped(dist):
+    r = _client(dist).get("/assets/font-abc.woff2", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200
+    assert "content-encoding" not in r.headers
+    assert r.content == FONT
+
+
+def test_range_request_is_not_gzipped(dist):
+    r = _client(dist).get(
+        "/assets/index-abc123.js",
+        headers={"Accept-Encoding": "gzip", "Range": "bytes=0-9"},
+    )
+    assert r.status_code == 206
+    assert "content-encoding" not in r.headers
+    assert r.content == ASSET_JS[:10]
+
+
+async def _streamed(scope, receive, send):
+    chunk = b'{"type":"progress","detail":"' + b"x" * 300 + b'"}\n'
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"application/x-ndjson")],
+        }
+    )
+    for _ in range(3):
+        await send({"type": "http.response.body", "body": chunk, "more_body": True})
+    await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _drive(path: str) -> list[dict]:
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "headers": [(b"accept-encoding", b"gzip")],
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await CompressResponses(_streamed)(scope, receive, send)
+    return sent
+
+
+async def test_chat_stream_is_never_gzipped():
+    sent = await _drive("/chat/stream")
+    start = sent[0]
+    assert b"content-encoding" not in dict(start["headers"])
+    bodies = [m["body"] for m in sent[1:] if m["body"]]
+    assert len(bodies) == 3
+    assert all(b.startswith(b'{"type":"progress"') for b in bodies)
+
+
+async def test_other_streams_are_gzipped():
+    sent = await _drive("/other")
+    assert dict(sent[0]["headers"])[b"content-encoding"] == b"gzip"
+    body = b"".join(m["body"] for m in sent[1:])
+    assert gzip.decompress(body).count(b'"progress"') == 3
+
+
+class _ScriptScan(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.scripts.append(dict(attrs))
+
+
+def test_analytics_ignores_query_strings():
+    scan = _ScriptScan()
+    scan.feed((FRONTEND / "index.html").read_text(encoding="utf-8"))
+    umami = [s for s in scan.scripts if "analytics.yusufaf.dev" in (s.get("src") or "")]
+    assert len(umami) == 1
+    # Every search keystroke rewrites ?q=; without this each one is a pageview.
+    assert umami[0].get("data-exclude-search") == "true"
