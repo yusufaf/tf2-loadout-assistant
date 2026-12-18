@@ -65,7 +65,9 @@ COPY src/ src/
 # `uv run tf2-loadout-refresh` first. .cache/lore is left out (.dockerignore):
 # it's a runtime cache, so prod starts it empty rather than with the dev
 # machine's lookups. /healthz reports each file's mtime as its data age, which
-# relies on COPY keeping mtimes; check it after deploy.
+# relies on COPY keeping mtimes; check it after deploy. COPY's layer cache ignores
+# mtimes, so deploy.yml adds a per-run .cache/deploy-run to force this layer to
+# rebuild even when the refreshed files are byte-identical.
 COPY .cache/ .cache/
 COPY --from=frontend-build /app/frontend/dist/ frontend/dist/
 # Compiled here because the runtime user can't write __pycache__ into src.
