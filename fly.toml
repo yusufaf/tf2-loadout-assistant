@@ -56,7 +56,7 @@ primary_region = 'lax'
     hard_limit = 25
     soft_limit = 10
 
-  [[http_service.http_checks]]
+  [[http_service.checks]]
     interval = '30s'
     timeout = '5s'
     grace_period = '15s'
