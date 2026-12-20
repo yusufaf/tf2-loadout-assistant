@@ -7,9 +7,10 @@
  *   slot    = [a-z][0-9]{1,10}              p<paint can defindex>, e<unusual effect id>
  *
  * e.g. 1/spy/55.p5027.e45-223. Slots are read past today (#43 and #44 will use them). An
- * unknown slot tag is ignored, so adding one needs no new version: bump the version only
- * when an old reader would get the class or the items wrong. A payload with no "/" is the
- * older base64url JSON, which never contains one.
+ * unknown tag in the slot shape above is ignored, so adding one needs no new version;
+ * any other shape makes the link read as broken. Bump the version when a reader of this
+ * grammar would get the class or the items wrong. A payload with no "/" is the older
+ * base64url JSON, which never contains one.
  */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
