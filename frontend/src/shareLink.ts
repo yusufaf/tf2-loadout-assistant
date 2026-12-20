@@ -23,11 +23,6 @@ interface SharePayload {
   d: number[]; // defindexes
 }
 
-// URL-safe base64 (btoa + +/= → -/_ stripped) so the link survives copy/paste.
-function toUrlSafe(b64: string): string {
-  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 function fromUrlSafe(s: string): string {
   const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
   const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
@@ -37,8 +32,9 @@ function fromUrlSafe(s: string): string {
 // Encode only class + defindexes — keeps URLs short; the recipient fetches fresh
 // item data (prices/images) from the API on load.
 export function encodeLoadout(cls: string, items: Cosmetic[]): string {
-  const payload: SharePayload = { c: cls, d: items.map((i) => i.defindex) };
-  return toUrlSafe(btoa(JSON.stringify(payload)));
+  // A saved loadout's class can be any string: escaped, an odd one can't name another path.
+  const head = `1/${encodeURIComponent(classSlug(cls))}`;
+  return items.length ? `${head}/${items.map((i) => i.defindex).join("-")}` : head;
 }
 
 export interface SharedBuild {
