@@ -39,3 +39,45 @@ describe("decodeLoadout defindex hygiene", () => {
     expect(decodeLoadout(param)?.defindexes).toEqual([7]);
   });
 });
+
+// Literals, not encodeLoadout's output: these are links already out in the world.
+describe("decodeLoadout path grammar", () => {
+  it.each([
+    ["1/spy/5-7", [5, 7]],
+    ["1/spy", []],
+    ["1/spy/5.p5027.e45-7", [5, 7]],
+    ["1/spy/5.e45.p5027", [5]],
+    ["1/spy/5.s2", [5]],
+    ["1/spy/5-5-7", [5, 7]],
+  ])("reads %s", (payload, defindexes) => {
+    expect(decodeLoadout(payload)).toEqual({ cls: "Spy", defindexes });
+  });
+
+  it("caps the bench", () => {
+    const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+    expect(decodeLoadout(`1/spy/${ids.join("-")}`)?.defindexes).toEqual(
+      ids.slice(0, MAX_EQUIPPED)
+    );
+  });
+
+  it.each([
+    "2/spy/5",
+    "1/Spy/5",
+    "1/foo/5",
+    "1/",
+    "1/spy/",
+    "1/spy/5-",
+    "1/spy/5--7",
+    "1/spy/0",
+    "1/spy/05",
+    "1/spy/12345678901",
+    "1/spy/5.",
+    "1/spy/5.45",
+    "1/spy/5.p",
+    "1/spy/5/7",
+    "1/spy/5-x",
+    "1/spy/1\u0662",
+  ])("rejects %j", (payload) => {
+    expect(decodeLoadout(payload)).toBeNull();
+  });
+});
