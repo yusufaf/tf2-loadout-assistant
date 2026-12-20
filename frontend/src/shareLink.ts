@@ -1,16 +1,27 @@
+/**
+ * What follows /b/ in a share link: the whole loadout, so nothing is stored.
+ *
+ *   payload = "1/" class [ "/" item *( "-" item ) ]
+ *   class   = lowercase class slug (classSlug)
+ *   item    = defindex *( "." slot )        defindex = [1-9][0-9]{0,9}
+ *   slot    = [a-z][0-9]{1,10}              p<paint can defindex>, e<unusual effect id>
+ *
+ * e.g. 1/spy/55.p5027.e45-223. Slots are read past today (#43 and #44 will use them). An
+ * unknown tag in the slot shape above is ignored, so adding one needs no new version;
+ * any other shape makes the link read as broken. Bump the version when a reader of this
+ * grammar would get the class or the items wrong. A payload with no "/" is the older
+ * base64url JSON, which never contains one.
+ */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
 import { MAX_EQUIPPED } from "./conflicts";
-import { buildPath } from "./routes";
+import { buildPath, classSlug } from "./routes";
+
+const ITEM = /^([1-9][0-9]{0,9})(?:\.[a-z][0-9]{1,10})*$/;
 
 interface SharePayload {
   c: string; // class
   d: number[]; // defindexes
-}
-
-// URL-safe base64 (btoa + +/= → -/_ stripped) so the link survives copy/paste.
-function toUrlSafe(b64: string): string {
-  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function fromUrlSafe(s: string): string {
@@ -22,8 +33,9 @@ function fromUrlSafe(s: string): string {
 // Encode only class + defindexes — keeps URLs short; the recipient fetches fresh
 // item data (prices/images) from the API on load.
 export function encodeLoadout(cls: string, items: Cosmetic[]): string {
-  const payload: SharePayload = { c: cls, d: items.map((i) => i.defindex) };
-  return toUrlSafe(btoa(JSON.stringify(payload)));
+  // A saved loadout's class can be any string: escaped, an odd one can't name another path.
+  const head = `1/${encodeURIComponent(classSlug(cls))}`;
+  return items.length ? `${head}/${items.map((i) => i.defindex).join("-")}` : head;
 }
 
 export interface SharedBuild {
@@ -31,18 +43,38 @@ export interface SharedBuild {
   defindexes: number[];
 }
 
-export function decodeLoadout(param: string): SharedBuild | null {
+// The class rides into every chat prompt, and the list drives one fetch per item: a
+// crafted link must not be able to set either to something unbounded.
+export function decodeLoadout(payload: string): SharedBuild | null {
+  return payload.includes("/") ? decodePath(payload) : decodeLegacy(payload);
+}
+
+function benchIds(ids: number[]): number[] {
+  return [...new Set(ids)].slice(0, MAX_EQUIPPED);
+}
+
+function decodePath(payload: string): SharedBuild | null {
+  const [version, slug, list, ...extra] = payload.split("/");
+  if (version !== "1" || extra.length) return null;
+  const cls = CLASSES.find((c) => classSlug(c) === slug);
+  if (!cls) return null;
+  const ids: number[] = [];
+  for (const token of list === undefined ? [] : list.split("-")) {
+    const m = ITEM.exec(token);
+    if (!m) return null;
+    ids.push(Number(m[1]));
+  }
+  return { cls, defindexes: benchIds(ids) };
+}
+
+function decodeLegacy(param: string): SharedBuild | null {
   try {
     const json = atob(fromUrlSafe(param));
     const parsed = JSON.parse(json) as Partial<SharePayload>;
     if (typeof parsed.c !== "string" || !Array.isArray(parsed.d)) return null;
-    // The class rides into every chat prompt, and the list drives one fetch per item:
-    // a crafted link must not be able to set either to something unbounded.
     if (!CLASSES.includes(parsed.c)) return null;
-    const defindexes = [
-      ...new Set(parsed.d.filter((n) => Number.isSafeInteger(n) && n > 0)),
-    ].slice(0, MAX_EQUIPPED);
-    return { cls: parsed.c, defindexes };
+    const ids = parsed.d.filter((n) => Number.isSafeInteger(n) && n > 0);
+    return { cls: parsed.c, defindexes: benchIds(ids) };
   } catch {
     return null;
   }

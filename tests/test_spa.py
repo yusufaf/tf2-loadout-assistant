@@ -91,7 +91,7 @@ def test_non_numeric_item_is_not_a_route(dist):
     assert r.headers["content-type"].startswith("application/json")
 
 
-@pytest.mark.parametrize("path", ["/b/eyJjIjoiU3B5IiwiZCI6WzFdfQ", "/b/1/spy/x"])
+@pytest.mark.parametrize("path", ["/b/eyJjIjoiU3B5IiwiZCI6WzFdfQ", "/b/1/spy/55.p5027.e45-223"])
 def test_build_path_serves_index(dist, path):
     r = _client(dist).get(path)
     assert r.status_code == 200
@@ -171,6 +171,7 @@ def _known(defindex: int) -> bool:
         ("/item/1\u0662", None),
         ("/b/eyJ", 200),
         ("/b/a/b", 200),
+        ("/b/1/spy/55.p5027.e45-223", 200),
         ("/b/", None),
         ("/b", None),
         ("/", None),

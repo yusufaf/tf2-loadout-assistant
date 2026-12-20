@@ -24,6 +24,8 @@ import { decodeLoadout, encodeLoadout } from "./shareLink";
 const at = (pathname: string, search = "") => parseRoute({ pathname, search });
 const items = (ids: number[]) => ids.map((defindex) => ({ defindex }) as Cosmetic);
 const SPY_BUILD = encodeLoadout("Spy", items([1, 2]));
+// The same build as links shared before the path grammar spelled it.
+const LEGACY_SPY_BUILD = "eyJjIjoiU3B5IiwiZCI6WzEsMl19";
 
 describe("parseRoute", () => {
   it.each([
@@ -211,8 +213,23 @@ describe("initialView", () => {
   });
 
   it("moves a legacy ?build= link to its /b/ path", () => {
-    const view = initialView(at("/", `?build=${SPY_BUILD}`));
-    expect(view.landing).toMatchObject({ kind: "build", path: buildPath(SPY_BUILD) });
+    const view = initialView(at("/", `?build=${LEGACY_SPY_BUILD}`));
+    expect(view.cls).toBe("Spy");
+    expect(view.landing).toMatchObject({ kind: "build", path: `/b/${LEGACY_SPY_BUILD}` });
+  });
+
+  it("opens a base64 /b/ link on its own path", () => {
+    const path = `/b/${LEGACY_SPY_BUILD}`;
+    expect(initialView(at(path))).toMatchObject({
+      cls: "Spy",
+      landing: { kind: "build", path },
+      badBuild: false,
+    });
+  });
+
+  it("keeps a link's paint and effect slots in its path", () => {
+    const path = "/b/1/spy/5.p5027";
+    expect(initialView(at(path)).landing).toMatchObject({ kind: "build", path });
   });
 
   it("flags a broken build and lands home", () => {

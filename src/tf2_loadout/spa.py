@@ -32,7 +32,7 @@ CLASS_PATHS: frozenset[str] = frozenset(f"/{c.lower()}" for c in ALL_CLASSES)
 # Digits spelled [0-9], never \d: Python's str \d matches any Unicode decimal digit, the
 # ASGI path arrives percent-decoded, and int("1٢") == 12. routes.ts uses the same literal.
 ITEM_PATH = re.compile(r"/item/([1-9][0-9]{0,9})(?:-[^/]*)?")
-# Opaque to the server: #35 owns the share-link grammar, which may contain "/".
+# Opaque to the server: shareLink.ts owns the share-link grammar, which contains "/" and ".".
 BUILD_PREFIX = "/b/"
 
 # Vite content-hashes everything under assets/, so a changed file is a new URL.
