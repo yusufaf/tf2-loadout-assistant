@@ -6,7 +6,7 @@
 # Bun installs the packages; Node still runs tsc and Vite through their shebangs.
 # Keep the oven/bun tag in step with frontend/package.json#packageManager.
 FROM node:22-slim AS frontend-build
-COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app/frontend
 
 COPY frontend/package.json frontend/bun.lock ./
