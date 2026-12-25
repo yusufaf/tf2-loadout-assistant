@@ -193,6 +193,22 @@ class TestService:
         assert cdn.requests.count(url) == 2
         assert cdn.requests.count(f"{CDN}2_large.png") == 1  # the good icon was cached
 
+    async def test_concurrent_requests_for_one_loadout_share_a_render(self, class_dir):
+        release = asyncio.Event()
+
+        async def slow(request):
+            await release.wait()
+            return httpx.Response(200, content=png(RED))
+
+        svc, cdn = service(class_dir, {f"{CDN}1_large.png": slow})
+        first = asyncio.create_task(svc.render("Spy", [item(1)]))
+        second = asyncio.create_task(svc.render("Spy", [item(1)]))
+        await asyncio.sleep(0.05)
+        release.set()
+        a, b = await asyncio.gather(first, second)
+        assert a == b
+        assert cdn.requests == [f"{CDN}1_large.png"]
+
     async def test_a_timed_out_icon_does_not_cancel_the_others(self, class_dir, monkeypatch):
         monkeypatch.setattr(loadout_image, "ICON_TIMEOUT_S", 0.2)
         never = asyncio.Event()

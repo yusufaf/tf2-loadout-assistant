@@ -279,6 +279,7 @@ class LoadoutImageService:
         self._pngs = _Lru(PNG_CACHE_SIZE)
         self._icons = _Lru(ICON_CACHE_SIZE)
         self._lock = asyncio.Lock()
+        self._in_flight: dict[tuple[str, tuple[int, ...]], asyncio.Task[RenderedImage]] = {}
 
     @staticmethod
     def _key(cls: str, items: Sequence[Cosmetic]) -> tuple[str, tuple[int, ...]]:
@@ -289,6 +290,24 @@ class LoadoutImageService:
         return png if isinstance(png, bytes) else None
 
     async def render(self, cls: str, items: Sequence[Cosmetic]) -> RenderedImage:
+        """Draw ``items``; a request for a loadout already being drawn waits for that
+        render instead of fetching and drawing it again (a new link's unfurlers tend
+        to arrive together)."""
+        key = self._key(cls, items)
+        task = self._in_flight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(self._render(cls, items))
+            self._in_flight[key] = task
+            task.add_done_callback(lambda done: self._finished(key, done))
+        # Shielded: one waiter going away mustn't cancel the render the others share.
+        return await asyncio.shield(task)
+
+    def _finished(self, key: tuple[str, tuple[int, ...]], task: asyncio.Task[RenderedImage]) -> None:
+        self._in_flight.pop(key, None)
+        if not task.cancelled():
+            task.exception()  # retrieved, so a render nobody waited for doesn't log as unhandled
+
+    async def _render(self, cls: str, items: Sequence[Cosmetic]) -> RenderedImage:
         grid = best_grid(len(items))
         icons = await asyncio.gather(*(self._icon(_icon_url(item)) for item in items))
         names = [item.name for item in items]
