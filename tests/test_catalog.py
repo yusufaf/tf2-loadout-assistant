@@ -274,3 +274,25 @@ def test_merge_keeps_a_missing_image_url_none():
     [cosmetic] = merge_catalog([raw], {116: frozenset({"hat"})})
 
     assert cosmetic.image_url is None
+
+
+def test_merge_keeps_the_large_icon_url_upgraded_to_https():
+    raw = {**SCHEMA_HAT, "image_url_large": "http://media.steampowered.com/apps/440/icons/modest_hat_large.png"}
+
+    [cosmetic] = merge_catalog([raw], {116: frozenset({"hat"})})
+
+    assert cosmetic.image_url_large == "https://media.steampowered.com/apps/440/icons/modest_hat_large.png"
+
+
+def test_merge_keeps_a_missing_large_icon_url_none():
+    [cosmetic] = merge_catalog([SCHEMA_HAT], {116: frozenset({"hat"})})
+
+    assert cosmetic.image_url_large is None
+
+
+def test_parse_keeps_the_large_icon_url():
+    raw = {**HAT, "image_url_large": "http://media.steampowered.com/apps/440/icons/x_large.png"}
+
+    [cosmetic] = parse_schema_items([raw])
+
+    assert cosmetic.image_url_large == "https://media.steampowered.com/apps/440/icons/x_large.png"
