@@ -959,7 +959,7 @@ def create_app(
     sitemap = pages.sitemap_xml() if pages else None
 
     # Registered before the frontend mount, so it wins over any static sitemap.xml.
-    @app.get("/sitemap.xml", include_in_schema=False)
+    @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
     async def get_sitemap() -> Response:
         if sitemap is None:
             raise HTTPException(status_code=404, detail="Not Found")

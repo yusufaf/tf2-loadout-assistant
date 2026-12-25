@@ -287,6 +287,12 @@ def test_sitemap_lists_home_classes_and_items(client):
     ]
 
 
+def test_sitemap_answers_head(client):
+    r = client.head("/sitemap.xml")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/xml")
+
+
 def test_every_sitemap_url_is_a_200_page(client):
     for loc in _locs(client.get("/sitemap.xml").content):
         r = client.get(loc.removeprefix(BASE))
