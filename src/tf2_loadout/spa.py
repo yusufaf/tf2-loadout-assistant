@@ -12,10 +12,12 @@ The table mirrors ``frontend/src/routes.ts`` the way ``conflicts.py`` mirrors
 
 from __future__ import annotations
 
+import hashlib
+import html
 import os
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import anyio
@@ -32,7 +34,8 @@ CLASS_PATHS: frozenset[str] = frozenset(f"/{c.lower()}" for c in ALL_CLASSES)
 # Digits spelled [0-9], never \d: Python's str \d matches any Unicode decimal digit, the
 # ASGI path arrives percent-decoded, and int("1٢") == 12. routes.ts uses the same literal.
 ITEM_PATH = re.compile(r"/item/([1-9][0-9]{0,9})(?:-[^/]*)?")
-# Opaque to the server: shareLink.ts owns the share-link grammar, which contains "/" and ".".
+# shareLink.ts owns the share-link grammar, which contains "/" and ".". The route is any
+# non-empty payload; share_link.py reads it only to name the loadout image (page_meta).
 BUILD_PREFIX = "/b/"
 
 # Vite content-hashes everything under assets/, so a changed file is a new URL.
@@ -56,6 +59,21 @@ def spa_status(path: str, known_item: Callable[[int], bool]) -> int | None:
     return None
 
 
+def set_meta(page: str, values: Mapping[str, str]) -> str:
+    """``page`` with the ``content`` of each named ``<meta property|name>`` replaced.
+
+    A name the page doesn't have is left alone. The replacement is a function, not a
+    template, so a backslash in a value (item names are Valve's text) stays literal.
+    """
+    for key, value in values.items():
+        pattern = re.compile(
+            r'(<meta\s+(?:property|name)="' + re.escape(key) + r'"\s+content=")[^"]*(")'
+        )
+        escaped = html.escape(value, quote=True)
+        page = pattern.sub(lambda m: m[1] + escaped + m[2], page, count=1)
+    return page
+
+
 def cache_control(relative_path: str) -> str | None:
     """Cache-Control for a file under the dist root; None leaves ETag revalidation."""
     if relative_path == "index.html":
@@ -66,9 +84,17 @@ def cache_control(relative_path: str) -> str | None:
 
 
 class SpaFiles(StaticFiles):
-    def __init__(self, directory: Path, known_item: Callable[[int], bool]) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        known_item: Callable[[int], bool],
+        page_meta: Callable[[str], Mapping[str, str] | None] | None = None,
+    ) -> None:
         super().__init__(directory=directory, html=True)
         self.known_item = known_item
+        # Meta tags to rewrite in index.html for a route path, or None for the page as
+        # built (served byte for byte, with the file's own ETag).
+        self.page_meta = page_meta
         self._root = os.path.realpath(directory)
 
     async def get_response(self, path: str, scope: Scope) -> Response:
@@ -83,7 +109,24 @@ class SpaFiles(StaticFiles):
             )
             if stat_result is None or not stat.S_ISREG(stat_result.st_mode):
                 raise
+            values = self.page_meta(scope["path"]) if self.page_meta else None
+            if values:
+                return await self._page_with_meta(full_path, values, scope, status)
             return self.file_response(full_path, stat_result, scope, status_code=status)
+
+    async def _page_with_meta(
+        self, full_path: str, values: Mapping[str, str], scope: Scope, status: int
+    ) -> Response:
+        page = await anyio.Path(full_path).read_text(encoding="utf-8")
+        body = set_meta(page, values).encode("utf-8")
+        headers = {
+            "cache-control": REVALIDATE,
+            "etag": f'"{hashlib.sha256(body).hexdigest()[:32]}"',
+        }
+        response = Response(body, status_code=status, media_type="text/html", headers=headers)
+        if status == 200 and self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        return response
 
     def file_response(
         self,

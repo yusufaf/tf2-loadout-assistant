@@ -11,6 +11,9 @@
  * any other shape makes the link read as broken. Bump the version when a reader of this
  * grammar would get the class or the items wrong. A payload with no "/" is the older
  * base64url JSON, which never contains one.
+ *
+ * src/tf2_loadout/share_link.py mirrors this reader for the server's loadout image, and
+ * tests/test_share_link.py mirrors shareLink.test.ts.
  */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
@@ -78,6 +81,21 @@ function decodeLegacy(param: string): SharedBuild | null {
   } catch {
     return null;
   }
+}
+
+/** What the loadout image draws: the tray keeps its items across a class switch, and a
+ * picture headed with the class leaves out the ones it can't wear (as the server does). */
+export function imageItems(cls: string, items: Cosmetic[]): Cosmetic[] {
+  return items.filter((i) => i.used_by_classes.includes(cls));
+}
+
+/** The server-drawn picture of this loadout (the same one a shared link previews with). */
+export function imagePath(cls: string, items: Cosmetic[]): string {
+  return `/og/b/${encodeLoadout(cls, items)}.png`;
+}
+
+export function imageFilename(cls: string): string {
+  return `${classSlug(cls)}-loadout.png`;
 }
 
 export function shareUrl(cls: string, items: Cosmetic[]): string {

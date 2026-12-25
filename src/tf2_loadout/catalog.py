@@ -63,6 +63,7 @@ def _to_cosmetic(raw: dict) -> Cosmetic:
         used_by_classes=tuple(raw.get("used_by_classes", ())),
         item_slot=raw.get("item_slot"),
         image_url=_https(raw.get("image_url")),
+        image_url_large=_https(raw.get("image_url_large")),
     )
 
 
@@ -142,6 +143,7 @@ def merge_catalog(
                 paintable=item_attrs.paintable,
                 holiday_restriction=item_attrs.holiday_restriction,
                 styles=_styles(raw),
+                image_url_large=_https(raw.get("image_url_large")),
             )
         )
     return cosmetics

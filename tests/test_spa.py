@@ -13,7 +13,8 @@ from tf2_loadout.api import CompressResponses, create_app
 from tf2_loadout.catalog import ALL_CLASSES, CatalogService
 from tf2_loadout.models import Cosmetic
 from tf2_loadout.pricing import PricingService
-from tf2_loadout.spa import IMMUTABLE, REVALIDATE, cache_control, spa_status
+from tf2_loadout.loadout_image import LoadoutImageService
+from tf2_loadout.spa import IMMUTABLE, REVALIDATE, cache_control, set_meta, spa_status
 
 INDEX = b'<!doctype html><div id="root"></div>'
 ASSET_JS = b"export const answer = () => 42;\n" * 64
@@ -293,3 +294,135 @@ def test_analytics_ignores_query_strings():
     assert len(umami) == 1
     # Every search keystroke rewrites ?q=; without this each one is a pageview.
     assert umami[0].get("data-exclude-search") == "true"
+
+
+# --- /b/ pages name their own loadout image ---------------------------------------
+
+BASE = "https://tf2.example"
+META_KEYS = ("og:url", "og:image", "og:image:alt", "twitter:image", "twitter:image:alt")
+
+
+class _MetaScan(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.meta: dict[str, str] = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            a = dict(attrs)
+            key = a.get("property") or a.get("name")
+            if key:
+                self.meta[key] = a.get("content") or ""
+
+
+def _meta(html: str) -> dict[str, str]:
+    scan = _MetaScan()
+    scan.feed(html)
+    return scan.meta
+
+
+@pytest.fixture
+def real_dist(dist: Path) -> Path:
+    (dist / "index.html").write_bytes((FRONTEND / "index.html").read_bytes())
+    return dist
+
+
+def _meta_client(dist: Path, items=None, *, images=True, base: str | None = BASE) -> TestClient:
+    catalog = CatalogService(items or [Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",))])
+    return TestClient(
+        create_app(
+            catalog,
+            PricingService({}),
+            frontend_dist=dist,
+            images=LoadoutImageService(dist / "classes") if images else None,
+            public_base_url=base,
+        )
+    )
+
+
+GENERIC = _meta((FRONTEND / "index.html").read_text(encoding="utf-8"))
+
+
+def test_a_build_page_names_its_own_image(real_dist):
+    r = _meta_client(real_dist).get("/b/1/spy/1")
+
+    assert r.status_code == 200
+    meta = _meta(r.text)
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert meta["twitter:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert meta["og:url"] == f"{BASE}/b/1/spy/1"
+    assert meta["og:image:alt"] == meta["twitter:image:alt"] == "Spy loadout: Spy Fedora"
+    assert meta["og:title"] == GENERIC["og:title"]
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+def test_a_legacy_build_page_names_the_canonical_image(real_dist):
+    r = _meta_client(real_dist).get("/b/eyJjIjoiU3B5IiwiZCI6WzFdfQ")  # {"c":"Spy","d":[1]}
+
+    assert _meta(r.text)["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+
+
+def test_unknown_ids_never_reach_the_tags(real_dist):
+    meta = _meta(_meta_client(real_dist).get("/b/1/spy/1.p5027-999999").text)
+
+    assert meta["og:url"] == f"{BASE}/b/1/spy/1"
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+
+
+def test_items_the_class_cannot_wear_never_reach_the_tags(real_dist):
+    items = [
+        Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",)),
+        Cosmetic(2, "Pyro Hat", frozenset({"hat"}), ("Pyro",)),
+    ]
+    client = _meta_client(real_dist, items)
+
+    meta = _meta(client.get("/b/1/spy/1-2-999999").text)
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert meta["og:image:alt"] == "Spy loadout: Spy Fedora"
+    # The card still opens the loadout as shared, less only the unknown id.
+    assert meta["og:url"] == f"{BASE}/b/1/spy/1-2"
+    assert client.get("/b/1/spy/2").content == (FRONTEND / "index.html").read_bytes()
+
+
+def test_an_item_name_is_escaped(real_dist):
+    odd = Cosmetic(1, 'Hat "x" <b> \\1', frozenset({"hat"}), ("Spy",))
+    r = _meta_client(real_dist, [odd]).get("/b/1/spy/1")
+
+    assert '<b>' not in r.text
+    assert _meta(r.text)["og:image:alt"] == 'Spy loadout: Hat "x" <b> \\1'
+
+
+@pytest.mark.parametrize("path", ["/spy", "/b/2/spy/1", "/b/1/spy/999999", "/b/1/spy"])
+def test_other_pages_keep_the_generic_card(real_dist, path):
+    r = _meta_client(real_dist).get(path)
+
+    assert r.status_code == 200
+    assert r.content == (FRONTEND / "index.html").read_bytes()
+
+
+def test_no_public_base_url_or_image_service_keeps_the_generic_card(real_dist):
+    built = (FRONTEND / "index.html").read_bytes()
+    assert _meta_client(real_dist, base=None).get("/b/1/spy/1").content == built
+    assert _meta_client(real_dist, images=False).get("/b/1/spy/1").content == built
+
+
+def test_a_build_page_revalidates_to_304(real_dist):
+    client = _meta_client(real_dist)
+    first = client.get("/b/1/spy/1")
+    r = client.get("/b/1/spy/1", headers={"If-None-Match": first.headers["etag"]})
+
+    assert r.status_code == 304
+    assert r.headers["cache-control"] == REVALIDATE
+
+
+def test_set_meta_finds_every_tag_in_the_real_index():
+    page = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    rewritten = _meta(set_meta(page, {k: f"new {k}" for k in META_KEYS}))
+
+    for key in META_KEYS:
+        assert rewritten[key] == f"new {key}"
+
+
+def test_set_meta_leaves_a_missing_tag_alone():
+    page = '<meta property="og:title" content="x" />'
+    assert set_meta(page, {"og:image": "y"}) == page

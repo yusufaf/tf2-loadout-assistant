@@ -21,6 +21,8 @@ export default defineConfig({
       '/healthz': 'http://127.0.0.1:8000',
       // Trailing slash: keys match as a plain prefix, and a bare '/me' also takes /medic.
       '/me/': 'http://127.0.0.1:8000',
+      // Trailing slash again: a bare '/og' also takes the static /og-image.png.
+      '/og/': 'http://127.0.0.1:8000',
     },
   },
 })

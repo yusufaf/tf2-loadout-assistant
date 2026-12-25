@@ -639,7 +639,7 @@ button {
   box-shadow: var(--shadow-hard);
 }
 .save-btn:hover:not(:disabled),
-.share-btn:hover {
+.share-btn:hover:not(:disabled) {
   background: var(--gold);
 }
 .save-btn:focus-visible,
@@ -714,6 +714,7 @@ button {
 }
 .steam-signout:disabled,
 .save-btn:disabled,
+.share-btn:disabled,
 .saved-io button:disabled,
 .saved-buttons button:disabled,
 .backpack-note button:disabled,

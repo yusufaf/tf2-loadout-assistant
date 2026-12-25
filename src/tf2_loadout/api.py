@@ -57,6 +57,7 @@ from tf2_loadout.config import (
 )
 from tf2_loadout.conflicts import MAX_EQUIPPED
 from tf2_loadout.inventory import InventoryService
+from tf2_loadout.loadout_image import LoadoutImageService
 from tf2_loadout.loadouts import (
     DynamoLoadoutStore,
     LoadoutStore,
@@ -75,6 +76,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
+from tf2_loadout.share_link import SharedBuild, decode_build, encode_build
 from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
@@ -433,6 +435,7 @@ def create_app(
     client_ip_header: str | None = None,
     build_info: BuildInfo | None = None,
     frontend_dist: Path | None = None,
+    images: LoadoutImageService | None = None,
 ) -> FastAPI:
     app = _SecuredFastAPI(title="TF2 Loadout Assistant")
     canonical = urlsplit(public_base_url) if public_base_url else None
@@ -671,6 +674,72 @@ def create_app(
                 items.append(to_out(cosmetic))
         return {"items": items, "missing": missing}
 
+    def known_ids(payload: str) -> SharedBuild | None:
+        """A share payload with the ids the catalog doesn't know dropped: what the
+        link opens as, so what a preview card may link back to."""
+        build = decode_build(payload)
+        if build is None:
+            return None
+        return SharedBuild(build.cls, tuple(d for d in build.defindexes if catalog.get(d)))
+
+    def drawable(build: SharedBuild) -> tuple[SharedBuild, list[Cosmetic]] | None:
+        """The items of a known build its class can wear, or None when nothing is left
+        to draw. The tray keeps its items across a class switch, so a link can name a
+        Pyro with a Spy hat; a picture headed with the class leaves those out rather
+        than mislabel them. The build is rebuilt from the kept items, so a dropped id
+        never reaches an image URL or the image cache key."""
+        kept = [
+            c
+            for d in build.defindexes
+            if (c := catalog.get(d)) is not None and build.cls in c.used_by_classes
+        ]
+        if not kept:
+            return None
+        return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept
+
+    def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
+        build = known_ids(payload)
+        return drawable(build) if build is not None else None
+
+    # A real path, not under an API prefix: link-preview crawlers fetch it straight
+    # from og:image. ".png" can't be a slot, so stripping it is unambiguous.
+    @app.api_route("/og/b/{payload:path}.png", methods=["GET", "HEAD"], include_in_schema=False)
+    async def loadout_image(payload: str, request: Request) -> Response:
+        if images is None:
+            raise HTTPException(status_code=503, detail="image service unavailable")
+        found = known_build(payload)
+        if found is None:
+            raise HTTPException(status_code=404, detail="no loadout to draw")
+        build, items = found
+        png = images.cached(build.cls, items)
+        complete = True
+        if png is None:
+            key = client_key(request.scope, client_ip_header)
+            # Joining a render already under way draws nothing new, so it spends no rate
+            # token; it still holds a concurrency slot, since it holds one of Fly's
+            # request slots while it waits.
+            if not images.rendering(build.cls, items):
+                _throttle(limits.image if limits else None, key)
+            slots = limits.image_concurrency if limits else None
+            if slots is not None and not slots.try_acquire(key):
+                raise HTTPException(status_code=429, detail="too many image renders")
+            try:
+                rendered = await images.render(build.cls, items)
+            finally:
+                if slots is not None:
+                    slots.release(key)
+            png, complete = rendered.png, rendered.complete
+        return Response(
+            png,
+            media_type="image/png",
+            headers={
+                # An incomplete image (an icon didn't arrive) mustn't be kept by a
+                # preview service or browser: the next request may draw it whole.
+                "Cache-Control": "public, max-age=86400" if complete else "no-store",
+                "X-Image-Complete": "1" if complete else "0",
+            },
+        )
+
     @app.get("/lore/{defindex}")
     async def get_lore(defindex: int, request: Request) -> dict:
         _throttle(limits.lore if limits else None, client_key(request.scope, client_ip_header))
@@ -906,10 +975,40 @@ def create_app(
     # shadows the API routes above — Starlette matches explicit paths before a
     # Mount. SpaFiles falls back to index.html only for the client's own routes
     # (see spa.py), so an unknown path keeps the JSON 404.
+    def page_meta(path: str) -> dict[str, str] | None:
+        """A shared /b/ link's own image and URL for its preview card.
+
+        Built from PUBLIC_BASE_URL, never the request. Titles and descriptions stay
+        generic for now (#36); without the image tag no crawler would ever fetch
+        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL: it keeps
+        every known item, the ones the picture leaves out included, so the card opens
+        the loadout that was shared.
+        """
+        if images is None or canonical_origin is None or not path.startswith("/b/"):
+            return None
+        shared = known_ids(path.removeprefix("/b/"))
+        found = drawable(shared) if shared is not None else None
+        if shared is None or found is None:
+            return None
+        build, items = found
+        image = f"{canonical_origin}/og/b/{encode_build(build)}.png"
+        alt = f"{build.cls} loadout: {', '.join(c.name for c in items)}"
+        return {
+            "og:url": f"{canonical_origin}/b/{encode_build(shared)}",
+            "og:image": image,
+            "og:image:alt": alt,
+            "twitter:image": image,
+            "twitter:image:alt": alt,
+        }
+
     if frontend_dist is not None:
         app.mount(
             "/",
-            SpaFiles(frontend_dist, known_item=lambda d: catalog.get(d) is not None),
+            SpaFiles(
+                frontend_dist,
+                known_item=lambda d: catalog.get(d) is not None,
+                page_meta=page_meta,
+            ),
             name="frontend",
         )
 
@@ -983,6 +1082,11 @@ def main() -> None:
         limits=RateLimits(),
         build_info=build_info,
         frontend_dist=FRONTEND_DIST if FRONTEND_DIST.is_dir() else None,
+        images=LoadoutImageService(
+            FRONTEND_DIST / "classes"
+            if (FRONTEND_DIST / "classes").is_dir()
+            else FRONTEND_DIST.parent / "public" / "classes"
+        ),
         # Not request.client: with forwarded_allow_ips="*" uvicorn reports the leftmost
         # X-Forwarded-For entry, which the client chose. Fly overwrites Fly-Client-IP.
         client_ip_header=FLY_CLIENT_IP_HEADER if os.environ.get("FLY_APP_NAME") else None,

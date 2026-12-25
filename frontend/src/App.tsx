@@ -8,6 +8,7 @@ import {
   fetchMe,
   steamLoginUrl,
   fetchInventory,
+  fetchLoadoutImage,
   lookupCosmetics,
   formatPrice,
   formatLoadoutTotal,
@@ -42,7 +43,14 @@ import { CLASSES } from "./classes";
 import FilterBar from "./FilterBar";
 import { useSavedLoadouts } from "./useSavedLoadouts";
 import { mergeFresh } from "./savedLoadouts";
-import { decodeLoadout, shareUrl, type SharedBuild } from "./shareLink";
+import {
+  decodeLoadout,
+  imageFilename,
+  imageItems,
+  imagePath,
+  shareUrl,
+  type SharedBuild,
+} from "./shareLink";
 import { withoutParam } from "./urlParams";
 import {
   NO_LOADOUT,
@@ -93,6 +101,10 @@ function writeUrl(method: "pushState" | "replaceState", target: string): void {
 // The browser reads an export's blob URL after click() returns, so revoking it in the
 // same tick can cancel the download. 40 s is FileSaver.js's value for the same race.
 const EXPORT_URL_LIFETIME_MS = 40_000;
+const IMAGE_FAILED_NOTE = "Couldn't make the image. Try again in a moment.";
+const IMAGE_PARTIAL_NOTE = "Some icons didn't load. Try again for the full image.";
+const IMAGE_LEFT_OUT_NOTE = "The image leaves out items this class can't wear.";
+const IMAGE_NONE_FIT_NOTE = "None of these items fit this class, so there's nothing to draw.";
 
 const BENCH_UNREACHABLE = "Can't reach the bench. Is the API running?";
 
@@ -137,6 +149,7 @@ export default function App() {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [matrix, setMatrix] = useState<ConflictMatrix>({});
   const [shareNote, setShareNote] = useState("");
+  const [imageBusy, setImageBusy] = useState(false);
   // The bench before the last advisor Equip. Offered only while `applied` is still the
   // bench: any later edit makes a new array, or a new class, and retires the Undo. A
   // class switch must also clear it (see `changeClass`), or switching back revives it.
@@ -587,14 +600,43 @@ export default function App() {
     }
   }
 
-  function exportLoadouts() {
-    const blob = new Blob([saved.exportJson()], { type: "application/json" });
+  function saveBlob(blob: Blob, filename: string) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "tf2-loadouts.json";
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), EXPORT_URL_LIFETIME_MS);
+  }
+
+  function exportLoadouts() {
+    saveBlob(new Blob([saved.exportJson()], { type: "application/json" }), "tf2-loadouts.json");
+  }
+
+  async function downloadImage() {
+    unpinNote(IMAGE_FAILED_NOTE);
+    unpinNote(IMAGE_PARTIAL_NOTE);
+    // Passing notes, not pinned: they describe this tray and class, which may change.
+    const drawn = imageItems(cls, loadout);
+    if (drawn.length === 0) {
+      flashNote(IMAGE_NONE_FIT_NOTE);
+      return;
+    }
+    // Fixed before the await, so switching class mid-request can't rename the file.
+    const path = imagePath(cls, drawn);
+    const filename = imageFilename(cls);
+    const leftOut = drawn.length < loadout.length;
+    setImageBusy(true);
+    try {
+      const { blob, complete } = await fetchLoadoutImage(path);
+      saveBlob(blob, filename);
+      if (leftOut) flashNote(IMAGE_LEFT_OUT_NOTE);
+      if (!complete) pinNote(IMAGE_PARTIAL_NOTE);
+    } catch {
+      pinNote(IMAGE_FAILED_NOTE);
+    } finally {
+      setImageBusy(false);
+    }
   }
 
   async function handleSignOut() {
@@ -834,6 +876,11 @@ export default function App() {
                   onClick={() => shareSaved(cls, loadout)}
                 >
                   Share ↗
+                </button>
+              </div>
+              <div className="loadout-actions">
+                <button className="share-btn" onClick={downloadImage} disabled={imageBusy}>
+                  {imageBusy ? "Drawing…" : "Download image"}
                 </button>
               </div>
             </>

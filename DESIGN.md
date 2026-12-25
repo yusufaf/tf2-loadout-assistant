@@ -172,7 +172,7 @@ In-universe Mann Co. register in labels and status copy: "Try it on before you t
 
 - No rounded pills or soft corners outside `.segmented`/`<select>` (4px) and the budget range-input's native thumb.
 - No soft, blurred `box-shadow` on interactive elements — shadows here are hard-offset, not diffuse.
-- No new font families. Oswald + Inter only; no shipping TF2 Build/Secondary.
+- No new font families. Oswald + Inter only; no shipping TF2 Build/Secondary. The server-drawn loadout image uses Oswald 500/700 too, from `.woff` copies vendored under `src/tf2_loadout/assets/fonts/` (Pillow can't read the browser's hashed assets), and the same `:root` colors as literals in `loadout_image.py`: change a token there too.
 - No color outside the token table without deliberately extending it here first (Valve's Steam sign-in image is the one sanctioned exception; see `.steam-signin` in the component table.)
 - No raw `rgba(43, 38, 32, …)` / `rgba(207, 155, 69, …)` / `rgba(124, 124, 116, …)` literals — use `rgb(var(--ink-rgb) / <alpha>)` etc.
 - No fade or slide animation, no `@keyframes` — this system moves by hard transform only, or not at all.
@@ -184,6 +184,7 @@ In-universe Mann Co. register in labels and status copy: "Try it on before you t
 - No visual regression test — the frontend test suite (`bun run test`) covers only pure logic modules (`filters.ts`, `conflicts.ts`); there is no DOM environment. Visual changes must be checked with real screenshots.
 - Item-quality colors are reserved but not wired to any data.
 - Social preview baseline is done (static `og:image` card, manifest, favicon
-  PNG/ICO, `robots.txt`, a one-URL `sitemap.xml` — see `frontend/index.html`), but
-  per-route share cards and a catalog-driven sitemap are still open (tracked
-  separately).
+  PNG/ICO, `robots.txt`, a one-URL `sitemap.xml` — see `frontend/index.html`), and
+  shared `/b/` links get their own server-drawn card (`src/tf2_loadout/loadout_image.py`,
+  the same PNG as the tray's Download image). Per-route titles and descriptions and a
+  catalog-driven sitemap are still open (tracked separately).

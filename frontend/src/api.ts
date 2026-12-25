@@ -265,6 +265,20 @@ export async function signOut(): Promise<void> {
   if (!res.ok) throw new Error(`logout ${res.status}`);
 }
 
+const LOADOUT_IMAGE_TIMEOUT_MS = 30_000;
+
+/** The PNG at `path` (see `imagePath`). `complete` is false when the server drew it
+ * without some icons (Steam's CDN didn't answer in time): still worth saving, but the
+ * player should know. Throws on a network error, a non-2xx (a 429 included) or no
+ * answer within `LOADOUT_IMAGE_TIMEOUT_MS`. */
+export async function fetchLoadoutImage(
+  path: string
+): Promise<{ blob: Blob; complete: boolean }> {
+  const res = await fetch(path, { signal: AbortSignal.timeout(LOADOUT_IMAGE_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`loadout image ${res.status}`);
+  return { blob: await res.blob(), complete: res.headers.get("x-image-complete") !== "0" };
+}
+
 export type InventoryStatus = "ok" | "private" | "not_found" | "error";
 
 export interface Inventory {

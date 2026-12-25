@@ -27,6 +27,9 @@ dependencies = [
     # loadout CRUD is low-frequency, and aiobotocore pins botocore tightly enough to
     # become a recurring resolver headache for what this needs.
     "boto3>=1.34",
+    # Draws the loadout image (/og/b/...png): link previews and the tray's
+    # Download image button.
+    "pillow>=13.0",
 ]
 
 [project.urls]

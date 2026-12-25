@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { CLASSES } from "./classes";
-import { decodeLoadout, encodeLoadout } from "./shareLink";
+import {
+  decodeLoadout,
+  encodeLoadout,
+  imageFilename,
+  imageItems,
+  imagePath,
+} from "./shareLink";
 import { MAX_EQUIPPED } from "./conflicts";
 import type { Cosmetic } from "./api";
 
 // encodeLoadout only reads `defindex`.
 const items = (ids: number[]) => ids.map((defindex) => ({ defindex }) as Cosmetic);
 
-// What encodeLoadout wrote before the path grammar.
-const legacyPayload = (cls: string, ids: number[]) =>
-  btoa(JSON.stringify({ c: cls, d: ids }))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+// What encodeLoadout wrote before the path grammar, for raw JSON text.
+const rawLegacy = (json: string) =>
+  btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const legacyPayload = (cls: string, ids: number[]) => rawLegacy(JSON.stringify({ c: cls, d: ids }));
 
 describe("encodeLoadout", () => {
   it("writes a readable path", () => {
@@ -33,6 +38,24 @@ describe("encodeLoadout", () => {
     const odd = encodeLoadout("a/b?c#d", items([1]));
     expect(odd).toBe("1/a%2Fb%3Fc%23d/1");
     expect(decodeLoadout(odd)).toBeNull();
+  });
+});
+
+describe("loadout image", () => {
+  it("points at the server-drawn picture of the same payload", () => {
+    expect(imagePath("Spy", items([5, 7]))).toBe("/og/b/1/spy/5-7.png");
+  });
+
+  it("draws only the items the class can wear", () => {
+    const fedora = { defindex: 1, used_by_classes: ["Spy"] } as Cosmetic;
+    const allClass = { defindex: 2, used_by_classes: [...CLASSES] } as Cosmetic;
+    const pyroHat = { defindex: 3, used_by_classes: ["Pyro"] } as Cosmetic;
+    expect(imageItems("Spy", [fedora, allClass, pyroHat])).toEqual([fedora, allClass]);
+    expect(imageItems("Pyro", [fedora])).toEqual([]);
+  });
+
+  it("names the download after the class", () => {
+    expect(imageFilename("Heavy")).toBe("heavy-loadout.png");
   });
 });
 
@@ -62,6 +85,22 @@ describe("decodeLoadout legacy base64 payloads", () => {
 
   it("rejects garbage", () => {
     expect(decodeLoadout("not-base64!!")).toBeNull();
+  });
+
+  // Shared extra cases: also in tests/test_share_link.py.
+  it.each([
+    '{"c":[],"d":[5]}',
+    '{"c":"spy","d":[5]}',
+    '{"c":"Spy","d":5}',
+    "null",
+    '{"c":"Spy","d":[NaN,5]}',
+  ])("rejects the malformed payload %s", (json) => {
+    expect(decodeLoadout(rawLegacy(json))).toBeNull();
+  });
+
+  it("keeps only safe positive integers", () => {
+    const json = '{"c":"Spy","d":["5",true,1.5,5.0,1e2,[7],null,9]}';
+    expect(decodeLoadout(rawLegacy(json))).toEqual({ cls: "Spy", defindexes: [5, 100, 9] });
   });
 });
 

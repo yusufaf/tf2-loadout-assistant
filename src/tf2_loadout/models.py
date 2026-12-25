@@ -53,3 +53,6 @@ class Cosmetic:
     paintable: bool = False
     holiday_restriction: str | None = None
     styles: tuple[str, ...] = ()
+    # The schema's 512x512 icon. Only the loadout image draws it, so the API's
+    # CosmeticOut doesn't carry it.
+    image_url_large: str | None = None

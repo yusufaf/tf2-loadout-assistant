@@ -18,6 +18,8 @@ advisor suggests loadouts from a described style ("look like a cop").
   (image, price, conflict badges), filters for class scope, sort order (including
   price), a refined-metal budget cap, paint, styles and Halloween restrictions, saved
   loadouts (in the browser, or on your Steam account once signed in) with share links,
+  a Download image button for the tray (the same server-drawn PNG a shared link
+  previews with),
   a budget-aware advisor chat panel, and a manual loadout.tf handoff link.
 
 3D model rendering is intentionally **out of scope for v1**.
@@ -55,8 +57,8 @@ cd frontend && bun install && bun run dev   # http://localhost:5173
 ```
 
 The API serves `/cosmetics`, `/cosmetics/{defindex}`, `/cosmetics/lookup`, `/equip-conflicts`,
-`/lore/{defindex}`, `/loadout/conflicts`, `/chat`, `/chat/stream`, `/chat/providers`, and
-`/healthz`. Steam sign-in adds `/auth/steam/login`, `/auth/steam/return`, `/auth/me`,
+`/lore/{defindex}`, `/loadout/conflicts`, `/chat`, `/chat/stream`, `/chat/providers`,
+`/og/b/{payload}.png` (a loadout drawn as a 1200x630 PNG), and `/healthz`. Steam sign-in adds `/auth/steam/login`, `/auth/steam/return`, `/auth/me`,
 `/auth/logout`, `/me/inventory`, `/me/loadouts`, and `/me/loadouts/{loadout_id}`; each
 answers `503` while its service isn't configured. Chat is stateless — the client sends
 the transcript back with each turn. `/healthz` also reports the app version, the deployed
