@@ -76,7 +76,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
-from tf2_loadout.share_link import SharedBuild, decode_build
+from tf2_loadout.share_link import SharedBuild, decode_build, encode_build
 from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
@@ -956,10 +956,38 @@ def create_app(
     # shadows the API routes above — Starlette matches explicit paths before a
     # Mount. SpaFiles falls back to index.html only for the client's own routes
     # (see spa.py), so an unknown path keeps the JSON 404.
+    def page_meta(path: str) -> dict[str, str] | None:
+        """A shared /b/ link's own image and URL for its preview card.
+
+        Built from PUBLIC_BASE_URL, never the request. Titles and descriptions stay
+        generic for now (#36); without the image tag no crawler would ever fetch
+        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL.
+        """
+        if images is None or canonical_origin is None or not path.startswith("/b/"):
+            return None
+        found = known_build(path.removeprefix("/b/"))
+        if found is None:
+            return None
+        build, items = found
+        payload = encode_build(build)
+        image = f"{canonical_origin}/og/b/{payload}.png"
+        alt = f"{build.cls} loadout: {', '.join(c.name for c in items)}"
+        return {
+            "og:url": f"{canonical_origin}/b/{payload}",
+            "og:image": image,
+            "og:image:alt": alt,
+            "twitter:image": image,
+            "twitter:image:alt": alt,
+        }
+
     if frontend_dist is not None:
         app.mount(
             "/",
-            SpaFiles(frontend_dist, known_item=lambda d: catalog.get(d) is not None),
+            SpaFiles(
+                frontend_dist,
+                known_item=lambda d: catalog.get(d) is not None,
+                page_meta=page_meta,
+            ),
             name="frontend",
         )
 
