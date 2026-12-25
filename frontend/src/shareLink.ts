@@ -11,6 +11,9 @@
  * any other shape makes the link read as broken. Bump the version when a reader of this
  * grammar would get the class or the items wrong. A payload with no "/" is the older
  * base64url JSON, which never contains one.
+ *
+ * src/tf2_loadout/share_link.py mirrors this reader for the server's loadout image, and
+ * tests/test_share_link.py mirrors shareLink.test.ts.
  */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";

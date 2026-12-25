@@ -7,12 +7,11 @@ import type { Cosmetic } from "./api";
 // encodeLoadout only reads `defindex`.
 const items = (ids: number[]) => ids.map((defindex) => ({ defindex }) as Cosmetic);
 
-// What encodeLoadout wrote before the path grammar.
-const legacyPayload = (cls: string, ids: number[]) =>
-  btoa(JSON.stringify({ c: cls, d: ids }))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+// What encodeLoadout wrote before the path grammar, for raw JSON text.
+const rawLegacy = (json: string) =>
+  btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const legacyPayload = (cls: string, ids: number[]) => rawLegacy(JSON.stringify({ c: cls, d: ids }));
 
 describe("encodeLoadout", () => {
   it("writes a readable path", () => {
@@ -62,6 +61,22 @@ describe("decodeLoadout legacy base64 payloads", () => {
 
   it("rejects garbage", () => {
     expect(decodeLoadout("not-base64!!")).toBeNull();
+  });
+
+  // Shared extra cases: also in tests/test_share_link.py.
+  it.each([
+    '{"c":[],"d":[5]}',
+    '{"c":"spy","d":[5]}',
+    '{"c":"Spy","d":5}',
+    "null",
+    '{"c":"Spy","d":[NaN,5]}',
+  ])("rejects the malformed payload %s", (json) => {
+    expect(decodeLoadout(rawLegacy(json))).toBeNull();
+  });
+
+  it("keeps only safe positive integers", () => {
+    const json = '{"c":"Spy","d":["5",true,1.5,5.0,1e2,[7],null,9]}';
+    expect(decodeLoadout(rawLegacy(json))).toEqual({ cls: "Spy", defindexes: [5, 100, 9] });
   });
 });
 
