@@ -300,6 +300,24 @@ def test_every_sitemap_url_is_a_200_page(client):
         assert r.headers["content-type"].startswith("text/html"), loc
 
 
+def _disallowed() -> list[str]:
+    robots = (FRONTEND / "public" / "robots.txt").read_text(encoding="utf-8")
+    return [
+        line.split(":", 1)[1].strip()
+        for line in robots.splitlines()
+        if line.lower().startswith("disallow:")
+    ]
+
+
+def test_robots_txt_blocks_no_sitemap_page(client):
+    # Disallow rules are plain prefixes: a bare "/me" would also hide /medic.
+    rules = _disallowed()
+    assert rules
+    for loc in _locs(client.get("/sitemap.xml").content):
+        path = loc.removeprefix(BASE)
+        assert not any(path.startswith(rule) for rule in rules), path
+
+
 def test_no_public_base_url_means_no_sitemap_and_built_pages(dist):
     client = _client(dist, base=None)
 
