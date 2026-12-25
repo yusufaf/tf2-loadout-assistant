@@ -16,10 +16,11 @@ from tf2_loadout.api import create_app
 from tf2_loadout.auth import SignedInUser
 from tf2_loadout.catalog import CatalogService
 from tf2_loadout.inventory import InventoryResult
+from tf2_loadout.loadout_image import RenderedImage
 from tf2_loadout.lore import LoreService
 from tf2_loadout.models import Cosmetic
 from tf2_loadout.pricing import PricingService
-from tf2_loadout.ratelimit import RateLimiter, RateLimits
+from tf2_loadout.ratelimit import ConcurrencyLimiter, RateLimiter, RateLimits
 
 LLM_HEADERS = {"X-LLM-Provider": "anthropic", "X-LLM-API-Key": "sk-test"}
 STEAM_ID = "76561197960287930"
@@ -141,6 +142,65 @@ def test_no_limits_means_no_throttling():
 def test_lore_429s_past_the_burst():
     client = _client(RateLimits(lore=RateLimiter(2, 60)))
     assert [client.get("/lore/1").status_code for _ in range(3)] == [200, 200, 429]
+
+
+class _StubImages:
+    """Renders until ``cache_after`` renders, then serves from cache; can be told to raise."""
+
+    def __init__(self, *, cache_after: int | None = None, fail: bool = False) -> None:
+        self.renders = 0
+        self.cache_after = cache_after
+        self.fail = fail
+
+    def cached(self, cls, items):
+        if self.cache_after is not None and self.renders >= self.cache_after:
+            return b"cached-png"
+        return None
+
+    async def render(self, cls, items):
+        self.renders += 1
+        if self.fail:
+            raise RuntimeError("draw failed")
+        return RenderedImage(b"png", True)
+
+
+def test_image_renders_429_past_the_burst_with_retry_after():
+    client = _client(RateLimits(image=RateLimiter(2, 60)), images=_StubImages())
+    codes = [client.get("/og/b/1/spy/1.png").status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    r = client.get("/og/b/1/spy/1.png")
+    assert int(r.headers["retry-after"]) > 0
+
+
+def test_a_cached_image_is_served_past_the_burst():
+    images = _StubImages(cache_after=1)
+    client = _client(RateLimits(image=RateLimiter(1, 60)), images=images)
+    assert [client.get("/og/b/1/spy/1.png").status_code for _ in range(4)] == [200] * 4
+    assert images.renders == 1
+
+
+def test_a_render_that_raises_releases_its_concurrency_slot():
+    slots = ConcurrencyLimiter(1, 1)
+    client = TestClient(
+        create_app(
+            CatalogService([FEDORA]),
+            PricingService({}),
+            limits=RateLimits(image_concurrency=slots),
+            images=_StubImages(fail=True),
+        ),
+        raise_server_exceptions=False,
+    )
+    assert client.get("/og/b/1/spy/1.png").status_code == 500
+    assert slots.try_acquire("anyone")
+
+
+def test_image_renders_429_when_no_concurrency_slot_is_free():
+    slots = ConcurrencyLimiter(1, 1)
+    assert slots.try_acquire("testclient")
+    client = _client(RateLimits(image_concurrency=slots), images=_StubImages())
+    r = client.get("/og/b/1/spy/1.png")
+    assert r.status_code == 429
+    assert r.json() == {"detail": "too many image renders"}
 
 
 def test_inventory_refresh_is_throttled_per_steam_id():

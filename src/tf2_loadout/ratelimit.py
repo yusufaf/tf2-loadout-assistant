@@ -31,6 +31,13 @@ LORE_BURST = 20  # per IP
 LORE_REFILL_SECONDS = 3.0
 REFRESH_BURST = 3  # per SteamID
 REFRESH_REFILL_SECONDS = 60.0
+# Loadout image renders (/og/b/...png) that miss the cache; hits are never metered, so
+# a popular link can't 429 a link-preview crawler.
+IMAGE_BURST = 20  # per IP
+IMAGE_REFILL_SECONDS = 3.0
+IMAGE_MAX_CONCURRENT_PER_IP = 4
+# With chat's 12, still under fly.toml's hard_limit of 25.
+IMAGE_MAX_CONCURRENT_TOTAL = 8
 CHAT_MAX_CONCURRENT_PER_IP = 2
 # Well under fly.toml's hard_limit of 25 requests, so a handful of IPs holding long
 # streams can't lock out everyone else's catalog and loadout requests.
@@ -144,6 +151,14 @@ class RateLimits:
     chat_concurrency: ConcurrencyLimiter = field(
         default_factory=lambda: ConcurrencyLimiter(
             CHAT_MAX_CONCURRENT_PER_IP, CHAT_MAX_CONCURRENT_TOTAL
+        )
+    )
+    image: RateLimiter = field(
+        default_factory=lambda: RateLimiter(IMAGE_BURST, IMAGE_REFILL_SECONDS)
+    )
+    image_concurrency: ConcurrencyLimiter = field(
+        default_factory=lambda: ConcurrencyLimiter(
+            IMAGE_MAX_CONCURRENT_PER_IP, IMAGE_MAX_CONCURRENT_TOTAL
         )
     )
 
