@@ -66,6 +66,7 @@ from tf2_loadout.loadouts import (
 )
 from tf2_loadout.lore import LoreService
 from tf2_loadout.models import Cosmetic
+from tf2_loadout.pages import SitePages
 from tf2_loadout.pricing import PricingService
 from tf2_loadout.ratelimit import (
     FLY_CLIENT_IP_HEADER,
@@ -76,7 +77,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
-from tf2_loadout.share_link import SharedBuild, drawable, encode_build, known_ids
+from tf2_loadout.share_link import SharedBuild, drawable, known_ids
 from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
@@ -947,44 +948,39 @@ def create_app(
             raise HTTPException(status_code=404, detail="loadout not found")
         return Response(status_code=204)
 
+    # Per-route titles, descriptions and canonical URLs need an origin, and the origin
+    # comes only from PUBLIC_BASE_URL: without it pages are served as built.
+    pages = (
+        SitePages(catalog, pricing, canonical_origin, draws_images=images is not None)
+        if canonical_origin
+        else None
+    )
+    # The catalog is fixed for the app's life, so the sitemap is built once.
+    sitemap = pages.sitemap_xml() if pages else None
+
+    # Registered before the frontend mount, so it wins over any static sitemap.xml.
+    @app.get("/sitemap.xml", include_in_schema=False)
+    async def get_sitemap() -> Response:
+        if sitemap is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        return Response(
+            sitemap,
+            media_type="application/xml",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     # Serves the built frontend at the same origin as the API, so tf2.yusufaf.dev
     # needs no CORS config and no separate static host. Mounted last so it never
     # shadows the API routes above — Starlette matches explicit paths before a
     # Mount. SpaFiles falls back to index.html only for the client's own routes
     # (see spa.py), so an unknown path keeps the JSON 404.
-    def page_meta(path: str) -> dict[str, str] | None:
-        """A shared /b/ link's own image and URL for its preview card.
-
-        Built from PUBLIC_BASE_URL, never the request. Titles and descriptions stay
-        generic for now (#36); without the image tag no crawler would ever fetch
-        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL: it keeps
-        every known item, the ones the picture leaves out included, so the card opens
-        the loadout that was shared.
-        """
-        if images is None or canonical_origin is None or not path.startswith("/b/"):
-            return None
-        shared = known_ids(path.removeprefix("/b/"), catalog)
-        found = drawable(shared, catalog) if shared is not None else None
-        if shared is None or found is None:
-            return None
-        build, items = found
-        image = f"{canonical_origin}/og/b/{encode_build(build)}.png"
-        alt = f"{build.cls} loadout: {', '.join(c.name for c in items)}"
-        return {
-            "og:url": f"{canonical_origin}/b/{encode_build(shared)}",
-            "og:image": image,
-            "og:image:alt": alt,
-            "twitter:image": image,
-            "twitter:image:alt": alt,
-        }
-
     if frontend_dist is not None:
         app.mount(
             "/",
             SpaFiles(
                 frontend_dist,
                 known_item=lambda d: catalog.get(d) is not None,
-                page_meta=page_meta,
+                page=pages.page if pages else None,
             ),
             name="frontend",
         )

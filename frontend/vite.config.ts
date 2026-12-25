@@ -23,6 +23,8 @@ export default defineConfig({
       '/me/': 'http://127.0.0.1:8000',
       // Trailing slash again: a bare '/og' also takes the static /og-image.png.
       '/og/': 'http://127.0.0.1:8000',
+      // Generated from the catalog by the API.
+      '/sitemap.xml': 'http://127.0.0.1:8000',
     },
   },
 })

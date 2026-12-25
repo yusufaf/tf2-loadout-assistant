@@ -1,0 +1,302 @@
+"""Server-rendered pages: each route's title, description, canonical URL, JSON-LD and
+crawlable block, and the catalog-driven sitemap."""
+
+from __future__ import annotations
+
+import json
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_spa import FRONTEND, GENERIC, _meta, scan_page
+
+from tf2_loadout.api import create_app
+from tf2_loadout.catalog import ALL_CLASSES, CatalogService
+from tf2_loadout.loadout_image import LoadoutImageService
+from tf2_loadout.models import Cosmetic, Price
+from tf2_loadout.pages import format_price
+from tf2_loadout.pricing import PricingService
+
+BASE = "https://tf2.example"
+SITE = "TF2 Loadout Assistant"
+BUILT = (FRONTEND / "index.html").read_bytes()
+BUILT_TITLE = scan_page(BUILT.decode("utf-8")).title
+
+ITEMS = [
+    Cosmetic(
+        1,
+        "Spy Fedora",
+        frozenset({"hat"}),
+        ("Spy",),
+        image_url="https://media.steampowered.com/small.png",
+        image_url_large="https://media.steampowered.com/x.png",
+    ),
+    Cosmetic(2, "Pyro Hat", frozenset({"hat"}), ("Pyro",)),
+    Cosmetic(3, "All Hat", frozenset({"hat"}), ALL_CLASSES, paintable=True),
+    # No class can wear it, like the live cache's Valve notices (122-124).
+    Cosmetic(4, "Nobody Hat", frozenset({"hat"}), ()),
+]
+
+
+@pytest.fixture
+def dist(tmp_path: Path) -> Path:
+    (tmp_path / "classes").mkdir()
+    (tmp_path / "index.html").write_bytes(BUILT)
+    return tmp_path
+
+
+def _client(dist: Path, items=None, *, images=True, base: str | None = BASE) -> TestClient:
+    return TestClient(
+        create_app(
+            CatalogService(items or ITEMS),
+            PricingService({1: Price("metal", 2.5)}),
+            frontend_dist=dist,
+            images=LoadoutImageService(dist / "classes") if images else None,
+            public_base_url=base,
+        )
+    )
+
+
+@pytest.fixture
+def client(dist: Path) -> TestClient:
+    return _client(dist)
+
+
+def _ld(text: str) -> list[dict]:
+    return [json.loads(s) for s in scan_page(text).json_ld]
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html"])
+def test_home_names_its_origin_and_links_every_class(client, path):
+    r = client.get(path)
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.canonical == meta["og:url"] == f"{BASE}/"
+    assert meta["og:image"] == meta["twitter:image"] == f"{BASE}/og-image.png"
+    assert scan.title == BUILT_TITLE
+    assert meta["description"] == GENERIC["description"]
+    assert _ld(r.text) == [
+        {"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "url": f"{BASE}/"}
+    ]
+    assert scan.root_links == [f"/{c.lower()}" for c in ALL_CLASSES]
+    assert scan.robots is None
+
+
+def test_home_head_works(client):
+    r = client.head("/")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
+def test_home_rejects_post(client):
+    assert client.post("/").status_code == 405
+
+
+def test_class_page(client):
+    r = client.get("/spy?q=x")
+
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == meta["og:title"] == meta["twitter:title"] == f"Spy cosmetics — {SITE}"
+    assert "the 2 TF2 cosmetics the Spy can wear" in meta["description"]
+    assert meta["og:description"] == meta["description"]
+    assert scan.canonical == meta["og:url"] == f"{BASE}/spy"
+    (ld,) = _ld(r.text)
+    assert ld["@type"] == "CollectionPage"
+    assert ld["url"] == f"{BASE}/spy"
+    assert "Spy cosmetics" in scan.root_text
+
+
+def test_item_page(client):
+    r = client.get("/item/1")
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.canonical == meta["og:url"] == f"{BASE}/item/1-spy-fedora"
+    assert scan.title == f"Spy Fedora — {SITE}"
+    assert "for Spy" in meta["description"]
+    assert "Equip regions: hat." in meta["description"]
+    assert "2.5 ref" in meta["description"]
+    assert meta["og:image"] == meta["twitter:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert meta["og:image:alt"] == "Spy Fedora, a TF2 cosmetic for Spy"
+    (ld,) = _ld(r.text)
+    assert ld["@type"] == "ItemPage"
+    assert ld["image"] == "https://media.steampowered.com/x.png"
+    assert scan.root_links == ["/spy"]
+
+
+def test_all_class_item_page(client):
+    r = client.get("/item/3-whatever")
+
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert "for all classes" in meta["description"]
+    assert "Paintable." in meta["description"]
+    assert "Price estimate" not in meta["description"]
+    # Spy can wear it, so that's the class the item URL opens on.
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/3.png"
+    assert scan.canonical == f"{BASE}/item/3-all-hat"
+
+
+def test_an_item_spy_cannot_wear_heads_its_image_with_its_own_class(client):
+    meta = _meta(client.get("/item/2").text)
+
+    assert meta["og:image"] == f"{BASE}/og/b/1/pyro/2.png"
+    assert "for Pyro" in meta["description"]
+
+
+def test_an_item_no_class_can_wear(client):
+    r = client.get("/item/4")
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == f"Nobody Hat — {SITE}"
+    assert meta["og:image"] == f"{BASE}/og-image.png"
+    assert meta["og:image:alt"] == GENERIC["og:image:alt"]
+    assert meta["description"].startswith("Nobody Hat: a TF2 cosmetic. Equip regions: hat.")
+    assert scan.root_links == []
+
+
+def test_unknown_item_page_is_generic_404(client):
+    r = client.get("/item/999999")
+
+    assert r.status_code == 404
+    scan = scan_page(r.text)
+    assert scan.title == BUILT_TITLE
+    assert scan.canonical == f"{BASE}/"
+    assert scan.json_ld == []
+    assert scan.root_text == ""
+
+
+def test_build_page(client):
+    r = client.get("/b/1/spy/1-2-999999")
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == f"Spy loadout: Spy Fedora, Pyro Hat — {SITE}"
+    assert meta["og:url"] == scan.canonical == f"{BASE}/b/1/spy/1-2"
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert scan.robots == "noindex"
+    assert scan.json_ld == []
+    assert scan.root_links == ["/item/1-spy-fedora", "/item/2-pyro-hat"]
+
+
+def test_a_long_build_names_three_items(dist):
+    items = [Cosmetic(i, f"Hat {i}", frozenset({"hat"}), ("Spy",)) for i in range(1, 17)]
+    ids = "-".join(str(i) for i in range(1, 17))
+
+    r = _client(dist, items).get(f"/b/1/spy/{ids}")
+
+    assert scan_page(r.text).title == f"Spy loadout: Hat 1, Hat 2, Hat 3 and 13 more — {SITE}"
+
+
+@pytest.mark.parametrize("path", ["/b/1/spy", "/b/1/spy/999999"])
+def test_an_empty_build_is_titled_by_class(client, path):
+    r = client.get(path)
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == f"Spy loadout — {SITE}"
+    assert scan.robots == "noindex"
+    assert meta["og:image"] == f"{BASE}/og-image.png"
+
+
+def test_without_images_titles_still_render(dist):
+    r = _client(dist, images=False).get("/b/1/spy/1")
+
+    assert _meta(r.text)["og:image"] == f"{BASE}/og-image.png"
+    assert scan_page(r.text).title == f"Spy loadout: Spy Fedora — {SITE}"
+
+
+class _InlineScan(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.inline_types: list[str | None] = []
+        self.styles = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if "style" in a:
+            self.styles += 1
+        if tag == "script" and not a.get("src"):
+            self.inline_types.append(a.get("type"))
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/spy", "/item/1", "/item/4", "/item/999999", "/b/1/spy/1-2", "/b/2/x"]
+)
+def test_rendered_pages_run_no_inline_script(client, path):
+    scan = _InlineScan()
+    scan.feed(client.get(path).text)
+
+    # The CSP has no 'unsafe-inline': only JSON-LD data blocks, which never run.
+    assert all(t == "application/ld+json" for t in scan.inline_types)
+    assert scan.styles == 0
+
+
+def test_item_name_is_escaped_everywhere(dist):
+    name = 'Hat "x" <b> \\1'
+    r = _client(dist, [Cosmetic(1, name, frozenset({"hat"}), ("Spy",))]).get("/item/1")
+
+    assert "<b>" not in r.text
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == f"{name} — {SITE}"
+    assert meta["og:title"] == f"{name} — {SITE}"
+    assert _ld(r.text)[0]["name"] == name
+    assert name in scan.root_text
+
+
+# Pinned against the same cases in frontend/src/api.test.ts.
+@pytest.mark.parametrize(
+    ("currency", "value", "high", "expected"),
+    [
+        ("metal", 2, None, "2 ref"),
+        ("metal", 2.5, None, "2.5 ref"),
+        ("metal", 10, None, "10 ref"),
+        ("keys", 20, None, "20 keys"),
+        ("metal", 100, None, "100 ref"),
+        ("metal", 2, 3, "2–3 ref"),
+        ("metal", 2, 0, "2 ref"),
+        ("usd", 1.5, None, "1.5 USD"),
+        ("gold", 1, None, "1 gold"),
+        ("metal", 0.125, None, "0.13 ref"),
+        ("metal", 1.005, None, "1 ref"),
+    ],
+)
+def test_format_price(currency, value, high, expected):
+    assert format_price(Price(currency, value, high)) == expected
+
+
+def _locs(body: bytes) -> list[str]:
+    ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    return [loc.text or "" for loc in ET.fromstring(body).findall("s:url/s:loc", ns)]
+
+
+def test_sitemap_lists_home_classes_and_items(client):
+    r = client.get("/sitemap.xml")
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/xml")
+    assert _locs(r.content) == [
+        f"{BASE}/",
+        *(f"{BASE}/{c.lower()}" for c in ALL_CLASSES),
+        f"{BASE}/item/1-spy-fedora",
+        f"{BASE}/item/2-pyro-hat",
+        f"{BASE}/item/3-all-hat",
+    ]
+
+
+def test_every_sitemap_url_is_a_200_page(client):
+    for loc in _locs(client.get("/sitemap.xml").content):
+        r = client.get(loc.removeprefix(BASE))
+        assert r.status_code == 200, loc
+        assert r.headers["content-type"].startswith("text/html"), loc
+
+
+def test_no_public_base_url_means_no_sitemap_and_built_pages(dist):
+    client = _client(dist, base=None)
+
+    assert client.get("/sitemap.xml").status_code == 404
+    for path in ("/", "/index.html", "/spy", "/item/1", "/b/1/spy/1"):
+        assert client.get(path).content == BUILT, path

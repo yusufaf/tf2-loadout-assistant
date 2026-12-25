@@ -1,9 +1,9 @@
-"""Reads and writes what follows ``/b/`` in a share link, for the loadout image.
+"""Reads and writes what follows ``/b/`` in a share link, for the loadout image and page.
 
 A port of ``frontend/src/shareLink.ts``, which documents the grammar; the two mirror
 each other like ``conflicts.py``/``conflicts.ts``, and ``tests/test_share_link.py``
 mirrors ``shareLink.test.ts``. The server reads the payload only to draw ``/og/b/``
-images and name them on ``/b/`` pages, so it keeps just the class and defindexes: the
+images and to title and describe ``/b/`` pages, so it keeps just the class and defindexes: the
 ``.p``/``.e`` slots are accepted and ignored until #43/#44 draw them.
 
 One known divergence, not mirrored in tests: a legacy ``d`` nested deeper than
