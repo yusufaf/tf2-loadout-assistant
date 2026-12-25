@@ -6,6 +6,7 @@ import {
   fetchCosmetic,
   fetchCosmetics,
   fetchInventory,
+  fetchLoadoutImage,
   fetchLoadouts,
   fetchMe,
   formatLoadoutTotal,
@@ -62,6 +63,64 @@ describe("signOut", () => {
     );
     await expect(signOut()).rejects.toHaveProperty("name", "TimeoutError");
     expect(timeout).toHaveBeenCalledWith(10_000);
+  });
+});
+
+describe("fetchLoadoutImage", () => {
+  const png = (complete: string | null) =>
+    new Response(new Blob(["png"], { type: "image/png" }), {
+      headers: complete === null ? {} : { "X-Image-Complete": complete },
+    });
+
+  it("returns a complete image with a timeout signal", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(png("1"));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await fetchLoadoutImage("/og/b/1/spy/5.png");
+    expect(result.complete).toBe(true);
+    expect(await result.blob.text()).toBe("png");
+    expect(fetchMock).toHaveBeenCalledWith("/og/b/1/spy/5.png", {
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("reports an image drawn without some icons", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(png("0")));
+    await expect(fetchLoadoutImage("/og/b/1/spy/5.png")).resolves.toMatchObject({
+      complete: false,
+    });
+  });
+
+  it("counts a missing header as complete", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(png(null)));
+    await expect(fetchLoadoutImage("/og/b/1/spy/5.png")).resolves.toMatchObject({
+      complete: true,
+    });
+  });
+
+  it("rejects a throttled render", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 429 })));
+    await expect(fetchLoadoutImage("/og/b/1/spy/5.png")).rejects.toThrow();
+  });
+
+  it("gives up after LOADOUT_IMAGE_TIMEOUT_MS on a request that never answers", async () => {
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(5));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            const signal = init!.signal!;
+            if (signal.aborted) reject(signal.reason);
+            signal.addEventListener("abort", () => reject(signal.reason));
+          })
+      )
+    );
+    await expect(fetchLoadoutImage("/og/b/1/spy/5.png")).rejects.toHaveProperty(
+      "name",
+      "TimeoutError"
+    );
+    expect(timeout).toHaveBeenCalledWith(30_000);
   });
 });
 

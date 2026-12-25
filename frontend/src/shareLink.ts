@@ -83,6 +83,15 @@ function decodeLegacy(param: string): SharedBuild | null {
   }
 }
 
+/** The server-drawn picture of this loadout (the same one a shared link previews with). */
+export function imagePath(cls: string, items: Cosmetic[]): string {
+  return `/og/b/${encodeLoadout(cls, items)}.png`;
+}
+
+export function imageFilename(cls: string): string {
+  return `${classSlug(cls)}-loadout.png`;
+}
+
 export function shareUrl(cls: string, items: Cosmetic[]): string {
   return `${location.origin}${buildPath(encodeLoadout(cls, items))}`;
 }

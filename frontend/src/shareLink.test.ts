@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLASSES } from "./classes";
-import { decodeLoadout, encodeLoadout } from "./shareLink";
+import { decodeLoadout, encodeLoadout, imageFilename, imagePath } from "./shareLink";
 import { MAX_EQUIPPED } from "./conflicts";
 import type { Cosmetic } from "./api";
 
@@ -32,6 +32,16 @@ describe("encodeLoadout", () => {
     const odd = encodeLoadout("a/b?c#d", items([1]));
     expect(odd).toBe("1/a%2Fb%3Fc%23d/1");
     expect(decodeLoadout(odd)).toBeNull();
+  });
+});
+
+describe("loadout image", () => {
+  it("points at the server-drawn picture of the same payload", () => {
+    expect(imagePath("Spy", items([5, 7]))).toBe("/og/b/1/spy/5-7.png");
+  });
+
+  it("names the download after the class", () => {
+    expect(imageFilename("Heavy")).toBe("heavy-loadout.png");
   });
 });
 
