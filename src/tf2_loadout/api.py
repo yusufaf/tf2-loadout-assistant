@@ -76,7 +76,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
-from tf2_loadout.share_link import SharedBuild, decode_build, encode_build
+from tf2_loadout.share_link import SharedBuild, drawable, encode_build, known_ids
 from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
@@ -674,32 +674,9 @@ def create_app(
                 items.append(to_out(cosmetic))
         return {"items": items, "missing": missing}
 
-    def known_ids(payload: str) -> SharedBuild | None:
-        """A share payload with the ids the catalog doesn't know dropped: what the
-        link opens as, so what a preview card may link back to."""
-        build = decode_build(payload)
-        if build is None:
-            return None
-        return SharedBuild(build.cls, tuple(d for d in build.defindexes if catalog.get(d)))
-
-    def drawable(build: SharedBuild) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        """The items of a known build its class can wear, or None when nothing is left
-        to draw. The tray keeps its items across a class switch, so a link can name a
-        Pyro with a Spy hat; a picture headed with the class leaves those out rather
-        than mislabel them. The build is rebuilt from the kept items, so a dropped id
-        never reaches an image URL or the image cache key."""
-        kept = [
-            c
-            for d in build.defindexes
-            if (c := catalog.get(d)) is not None and build.cls in c.used_by_classes
-        ]
-        if not kept:
-            return None
-        return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept
-
     def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        build = known_ids(payload)
-        return drawable(build) if build is not None else None
+        build = known_ids(payload, catalog)
+        return drawable(build, catalog) if build is not None else None
 
     # A real path, not under an API prefix: link-preview crawlers fetch it straight
     # from og:image. ".png" can't be a slot, so stripping it is unambiguous.
@@ -986,8 +963,8 @@ def create_app(
         """
         if images is None or canonical_origin is None or not path.startswith("/b/"):
             return None
-        shared = known_ids(path.removeprefix("/b/"))
-        found = drawable(shared) if shared is not None else None
+        shared = known_ids(path.removeprefix("/b/"), catalog)
+        found = drawable(shared, catalog) if shared is not None else None
         if shared is None or found is None:
             return None
         build, items = found
