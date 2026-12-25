@@ -223,8 +223,9 @@ class SitePages:
     def _build(self, payload: str) -> Page:
         shared = known_ids(payload, self.catalog)
         if shared is None:
-            # A broken or truncated share link: still a 200 page, never one to index.
-            return Page(url=f"{self.origin}/", image=self._image(), robots="noindex")
+            # No noindex here: with the canonical pointing home, it could be read as
+            # applying to the home page itself.
+            return self._generic()
         cls = shared.cls
         items = [c for d in shared.defindexes if (c := self.catalog.get(d)) is not None]
         names = [c.name for c in items]

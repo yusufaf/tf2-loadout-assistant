@@ -410,7 +410,7 @@ def test_an_item_name_is_escaped(real_dist):
 
 
 @pytest.mark.parametrize("path", ["/b/2/spy/1", "/b/1/nobody/1"])
-def test_an_undecodable_build_gets_the_origin_and_noindex(real_dist, path):
+def test_an_undecodable_build_gets_only_the_origin(real_dist, path):
     r = _meta_client(real_dist).get(path)
 
     assert r.status_code == 200
@@ -419,7 +419,7 @@ def test_an_undecodable_build_gets_the_origin_and_noindex(real_dist, path):
     assert scan.canonical == meta["og:url"] == f"{BASE}/"
     assert meta["og:image"] == f"{BASE}/og-image.png"
     assert meta["og:title"] == GENERIC["og:title"]
-    assert scan.robots == "noindex"
+    assert scan.robots is None
     assert scan.json_ld == []
     assert scan.root_text == ""
 
