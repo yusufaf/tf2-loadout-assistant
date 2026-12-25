@@ -8,10 +8,13 @@ import {
   benchPath,
   buildPath,
   classSlug,
+  classTitle,
+  documentTitle,
   initialView,
   itemClass,
   itemPath,
   itemSlug,
+  itemTitle,
   landingHolds,
   parseRoute,
   settleLanding,
@@ -248,5 +251,44 @@ describe("initialView", () => {
       landing: HOME,
       badBuild: false,
     });
+  });
+});
+
+describe("documentTitle", () => {
+  const opened = "Opened — TF2 Loadout Assistant";
+  const item = (query: string): Landing => ({ kind: "item", path: "/item/1", cls: "Spy", query });
+  const build = (): Landing => ({ kind: "build", path: "/b/1/spy/1", cls: "Spy", loadout: [] });
+
+  // Pinned against class_title / item_title in src/tf2_loadout/pages.py.
+  it("spells the class and item titles the server renders", () => {
+    expect(classTitle("Spy")).toBe("Spy cosmetics — TF2 Loadout Assistant");
+    expect(itemTitle("Spy Fedora")).toBe("Spy Fedora — TF2 Loadout Assistant");
+  });
+
+  it("names the class on a plain bench", () => {
+    expect(documentTitle(null, "Spy", opened)).toBe("Spy cosmetics — TF2 Loadout Assistant");
+  });
+
+  it("uses the site title at home, never the opened one", () => {
+    expect(documentTitle(HOME, "Spy", opened)).toBe("TF2 Loadout Assistant");
+    expect(documentTitle({ kind: "home" }, "Spy", opened)).toBe("TF2 Loadout Assistant");
+  });
+
+  it("keeps the opened title while an item lookup hasn't named it", () => {
+    expect(documentTitle(item(""), "Spy", opened)).toBe(opened);
+  });
+
+  it("names a resolved item, whichever landing object carries it", () => {
+    expect(documentTitle(item("Spy Fedora"), "Spy", opened)).toBe(
+      "Spy Fedora — TF2 Loadout Assistant",
+    );
+    expect(documentTitle(item("Spy Fedora"), "Spy", opened)).toBe(
+      "Spy Fedora — TF2 Loadout Assistant",
+    );
+  });
+
+  it("gives a build the opened title, also after a Retry re-sets the landing", () => {
+    expect(documentTitle(build(), "Spy", opened)).toBe(opened);
+    expect(documentTitle(build(), "Pyro", opened)).toBe(opened);
   });
 });

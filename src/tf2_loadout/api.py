@@ -66,6 +66,7 @@ from tf2_loadout.loadouts import (
 )
 from tf2_loadout.lore import LoreService
 from tf2_loadout.models import Cosmetic
+from tf2_loadout.pages import SitePages
 from tf2_loadout.pricing import PricingService
 from tf2_loadout.ratelimit import (
     FLY_CLIENT_IP_HEADER,
@@ -76,7 +77,7 @@ from tf2_loadout.ratelimit import (
     client_key,
 )
 from tf2_loadout.security_headers import SecurityHeaders
-from tf2_loadout.share_link import SharedBuild, decode_build, encode_build
+from tf2_loadout.share_link import SharedBuild, drawable, known_ids
 from tf2_loadout.spa import SpaFiles
 from tf2_loadout.steam_web import SteamWebClient, pin_avatar_url
 
@@ -674,32 +675,9 @@ def create_app(
                 items.append(to_out(cosmetic))
         return {"items": items, "missing": missing}
 
-    def known_ids(payload: str) -> SharedBuild | None:
-        """A share payload with the ids the catalog doesn't know dropped: what the
-        link opens as, so what a preview card may link back to."""
-        build = decode_build(payload)
-        if build is None:
-            return None
-        return SharedBuild(build.cls, tuple(d for d in build.defindexes if catalog.get(d)))
-
-    def drawable(build: SharedBuild) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        """The items of a known build its class can wear, or None when nothing is left
-        to draw. The tray keeps its items across a class switch, so a link can name a
-        Pyro with a Spy hat; a picture headed with the class leaves those out rather
-        than mislabel them. The build is rebuilt from the kept items, so a dropped id
-        never reaches an image URL or the image cache key."""
-        kept = [
-            c
-            for d in build.defindexes
-            if (c := catalog.get(d)) is not None and build.cls in c.used_by_classes
-        ]
-        if not kept:
-            return None
-        return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept
-
     def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        build = known_ids(payload)
-        return drawable(build) if build is not None else None
+        build = known_ids(payload, catalog)
+        return drawable(build, catalog) if build is not None else None
 
     # A real path, not under an API prefix: link-preview crawlers fetch it straight
     # from og:image. ".png" can't be a slot, so stripping it is unambiguous.
@@ -970,44 +948,39 @@ def create_app(
             raise HTTPException(status_code=404, detail="loadout not found")
         return Response(status_code=204)
 
+    # Per-route titles, descriptions and canonical URLs need an origin, and the origin
+    # comes only from PUBLIC_BASE_URL: without it pages are served as built.
+    pages = (
+        SitePages(catalog, pricing, canonical_origin, draws_images=images is not None)
+        if canonical_origin
+        else None
+    )
+    # The catalog is fixed for the app's life, so the sitemap is built once.
+    sitemap = pages.sitemap_xml() if pages else None
+
+    # Registered before the frontend mount, so it wins over any static sitemap.xml.
+    @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+    async def get_sitemap() -> Response:
+        if sitemap is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        return Response(
+            sitemap,
+            media_type="application/xml",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     # Serves the built frontend at the same origin as the API, so tf2.yusufaf.dev
     # needs no CORS config and no separate static host. Mounted last so it never
     # shadows the API routes above — Starlette matches explicit paths before a
     # Mount. SpaFiles falls back to index.html only for the client's own routes
     # (see spa.py), so an unknown path keeps the JSON 404.
-    def page_meta(path: str) -> dict[str, str] | None:
-        """A shared /b/ link's own image and URL for its preview card.
-
-        Built from PUBLIC_BASE_URL, never the request. Titles and descriptions stay
-        generic for now (#36); without the image tag no crawler would ever fetch
-        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL: it keeps
-        every known item, the ones the picture leaves out included, so the card opens
-        the loadout that was shared.
-        """
-        if images is None or canonical_origin is None or not path.startswith("/b/"):
-            return None
-        shared = known_ids(path.removeprefix("/b/"))
-        found = drawable(shared) if shared is not None else None
-        if shared is None or found is None:
-            return None
-        build, items = found
-        image = f"{canonical_origin}/og/b/{encode_build(build)}.png"
-        alt = f"{build.cls} loadout: {', '.join(c.name for c in items)}"
-        return {
-            "og:url": f"{canonical_origin}/b/{encode_build(shared)}",
-            "og:image": image,
-            "og:image:alt": alt,
-            "twitter:image": image,
-            "twitter:image:alt": alt,
-        }
-
     if frontend_dist is not None:
         app.mount(
             "/",
             SpaFiles(
                 frontend_dist,
                 known_item=lambda d: catalog.get(d) is not None,
-                page_meta=page_meta,
+                page=pages.page if pages else None,
             ),
             name="frontend",
         )

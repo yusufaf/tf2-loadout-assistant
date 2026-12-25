@@ -1,9 +1,9 @@
-"""Reads and writes what follows ``/b/`` in a share link, for the loadout image.
+"""Reads and writes what follows ``/b/`` in a share link, for the loadout image and page.
 
 A port of ``frontend/src/shareLink.ts``, which documents the grammar; the two mirror
 each other like ``conflicts.py``/``conflicts.ts``, and ``tests/test_share_link.py``
 mirrors ``shareLink.test.ts``. The server reads the payload only to draw ``/og/b/``
-images and name them on ``/b/`` pages, so it keeps just the class and defindexes: the
+images and to title and describe ``/b/`` pages, so it keeps just the class and defindexes: the
 ``.p``/``.e`` slots are accepted and ignored until #43/#44 draw them.
 
 One known divergence, not mirrored in tests: a legacy ``d`` nested deeper than
@@ -20,8 +20,9 @@ import json
 import re
 from dataclasses import dataclass
 
-from tf2_loadout.catalog import ALL_CLASSES
+from tf2_loadout.catalog import ALL_CLASSES, CatalogService
 from tf2_loadout.conflicts import MAX_EQUIPPED
+from tf2_loadout.models import Cosmetic
 
 # [0-9], never \d: the path arrives percent-decoded, and \d matches non-ASCII digits.
 ITEM = re.compile(r"([1-9][0-9]{0,9})(?:\.[a-z][0-9]{1,10})*")
@@ -98,3 +99,30 @@ def _decode_legacy(payload: str) -> SharedBuild | None:
     if not isinstance(cls, str) or not isinstance(ids, list) or cls not in ALL_CLASSES:
         return None
     return _bench(cls, [i for i in map(_safe_id, ids) if i is not None])
+
+
+def known_ids(payload: str, catalog: CatalogService) -> SharedBuild | None:
+    """A share payload with the ids the catalog doesn't know dropped: what the link
+    opens as, so what a preview card may link back to."""
+    build = decode_build(payload)
+    if build is None:
+        return None
+    return SharedBuild(build.cls, tuple(d for d in build.defindexes if catalog.get(d)))
+
+
+def drawable(
+    build: SharedBuild, catalog: CatalogService
+) -> tuple[SharedBuild, list[Cosmetic]] | None:
+    """The items of a known build its class can wear, or None when nothing is left to
+    draw. The tray keeps its items across a class switch, so a link can name a Pyro
+    with a Spy hat; a picture headed with the class leaves those out rather than
+    mislabel them. The build is rebuilt from the kept items, so a dropped id never
+    reaches an image URL or the image cache key."""
+    kept = [
+        c
+        for d in build.defindexes
+        if (c := catalog.get(d)) is not None and build.cls in c.used_by_classes
+    ]
+    if not kept:
+        return None
+    return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept

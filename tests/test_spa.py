@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -14,7 +15,17 @@ from tf2_loadout.catalog import ALL_CLASSES, CatalogService
 from tf2_loadout.models import Cosmetic
 from tf2_loadout.pricing import PricingService
 from tf2_loadout.loadout_image import LoadoutImageService
-from tf2_loadout.spa import IMMUTABLE, REVALIDATE, cache_control, set_meta, spa_status
+from tf2_loadout.spa import (
+    IMMUTABLE,
+    REVALIDATE,
+    Page,
+    cache_control,
+    item_slug,
+    json_ld_script,
+    render_page,
+    set_meta,
+    spa_status,
+)
 
 INDEX = b'<!doctype html><div id="root"></div>'
 ASSET_JS = b"export const answer = () => 42;\n" * 64
@@ -175,7 +186,7 @@ def _known(defindex: int) -> bool:
         ("/b/1/spy/55.p5027.e45-223", 200),
         ("/b/", None),
         ("/b", None),
-        ("/", None),
+        ("/", 200),
         ("/nope", None),
     ],
 )
@@ -340,7 +351,8 @@ def _meta_client(dist: Path, items=None, *, images=True, base: str | None = BASE
     )
 
 
-GENERIC = _meta((FRONTEND / "index.html").read_text(encoding="utf-8"))
+GENERIC_TEXT = (FRONTEND / "index.html").read_text(encoding="utf-8")
+GENERIC = _meta(GENERIC_TEXT)
 
 
 def test_a_build_page_names_its_own_image(real_dist):
@@ -352,7 +364,7 @@ def test_a_build_page_names_its_own_image(real_dist):
     assert meta["twitter:image"] == f"{BASE}/og/b/1/spy/1.png"
     assert meta["og:url"] == f"{BASE}/b/1/spy/1"
     assert meta["og:image:alt"] == meta["twitter:image:alt"] == "Spy loadout: Spy Fedora"
-    assert meta["og:title"] == GENERIC["og:title"]
+    assert meta["og:title"] == "Spy loadout: Spy Fedora — TF2 Loadout Assistant"
     assert r.headers["cache-control"] == REVALIDATE
 
 
@@ -381,7 +393,12 @@ def test_items_the_class_cannot_wear_never_reach_the_tags(real_dist):
     assert meta["og:image:alt"] == "Spy loadout: Spy Fedora"
     # The card still opens the loadout as shared, less only the unknown id.
     assert meta["og:url"] == f"{BASE}/b/1/spy/1-2"
-    assert client.get("/b/1/spy/2").content == (FRONTEND / "index.html").read_bytes()
+    # Nothing drawable: the site card, but the title still names the item, since the
+    # tray keeps it; only the picture leaves it out.
+    only_pyro = _meta(client.get("/b/1/spy/2").text)
+    assert only_pyro["og:image"] == f"{BASE}/og-image.png"
+    assert only_pyro["og:image:alt"] == GENERIC["og:image:alt"]
+    assert only_pyro["og:title"] == "Spy loadout: Pyro Hat — TF2 Loadout Assistant"
 
 
 def test_an_item_name_is_escaped(real_dist):
@@ -392,18 +409,24 @@ def test_an_item_name_is_escaped(real_dist):
     assert _meta(r.text)["og:image:alt"] == 'Spy loadout: Hat "x" <b> \\1'
 
 
-@pytest.mark.parametrize("path", ["/spy", "/b/2/spy/1", "/b/1/spy/999999", "/b/1/spy"])
-def test_other_pages_keep_the_generic_card(real_dist, path):
+@pytest.mark.parametrize("path", ["/b/2/spy/1", "/b/1/nobody/1"])
+def test_an_undecodable_build_gets_only_the_origin(real_dist, path):
     r = _meta_client(real_dist).get(path)
 
     assert r.status_code == 200
-    assert r.content == (FRONTEND / "index.html").read_bytes()
+    scan, meta = scan_page(r.text), _meta(r.text)
+    assert scan.title == scan_page(GENERIC_TEXT).title
+    assert scan.canonical == meta["og:url"] == f"{BASE}/"
+    assert meta["og:image"] == f"{BASE}/og-image.png"
+    assert meta["og:title"] == GENERIC["og:title"]
+    assert scan.robots is None
+    assert scan.json_ld == []
+    assert scan.root_text == ""
 
 
-def test_no_public_base_url_or_image_service_keeps_the_generic_card(real_dist):
+def test_no_public_base_url_keeps_the_built_page(real_dist):
     built = (FRONTEND / "index.html").read_bytes()
     assert _meta_client(real_dist, base=None).get("/b/1/spy/1").content == built
-    assert _meta_client(real_dist, images=False).get("/b/1/spy/1").content == built
 
 
 def test_a_build_page_revalidates_to_304(real_dist):
@@ -426,3 +449,157 @@ def test_set_meta_finds_every_tag_in_the_real_index():
 def test_set_meta_leaves_a_missing_tag_alone():
     page = '<meta property="og:title" content="x" />'
     assert set_meta(page, {"og:image": "y"}) == page
+
+
+# --- the per-route renderer ---------------------------------------------------------
+
+# Mirrors the itemSlug cases in frontend/src/routes.test.ts verbatim.
+@pytest.mark.parametrize(
+    ("defindex", "name", "slug"),
+    [
+        (30085, "The Macho Mann", "30085-the-macho-mann"),
+        (1, "Gentleman's Gatsby", "1-gentlemans-gatsby"),
+        (2, "Pyro’s Beanie", "2-pyros-beanie"),
+        (3, "Le Héros", "3-le-heros"),
+        (4, "!!!", "4"),
+        (5, "  -- Hat (2024) --  ", "5-hat-2024"),
+    ],
+)
+def test_item_slug(defindex, name, slug):
+    assert item_slug(defindex, name) == slug
+
+
+class _PageScan(HTMLParser):
+    """What a crawler reads off a rendered page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.title = ""
+        self.canonical: str | None = None
+        self.robots: str | None = None
+        self.json_ld: list[str] = []
+        self.root_text = ""
+        self.root_links: list[str] = []
+        self._in_title = False
+        self._in_ld = False
+        self._root_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "title":
+            self._in_title = True
+        elif tag == "link" and a.get("rel") == "canonical":
+            self.canonical = a.get("href")
+        elif tag == "meta" and a.get("name") == "robots":
+            self.robots = a.get("content")
+        elif tag == "script" and a.get("type") == "application/ld+json":
+            self._in_ld = True
+            self.json_ld.append("")
+        if self._root_depth:
+            self._root_depth += 1
+            if tag == "a":
+                self.root_links.append(a.get("href") or "")
+        elif tag == "div" and a.get("id") == "root":
+            self._root_depth = 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if self._root_depth > 1:
+            self._root_depth -= 1
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        elif tag == "script":
+            self._in_ld = False
+        if self._root_depth:
+            self._root_depth -= 1
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        if self._in_ld:
+            self.json_ld[-1] += data
+        if self._root_depth:
+            self.root_text += data
+
+
+def scan_page(text: str) -> _PageScan:
+    scan = _PageScan()
+    scan.feed(text)
+    return scan
+
+
+FULL_PAGE = Page(
+    url="https://tf2.example/spy",
+    image="https://tf2.example/og/b/1/spy/1.png",
+    title="Spy cosmetics — TF2 Loadout Assistant",
+    description="All the Spy hats.",
+    image_alt="A Spy hat",
+    json_ld=({"@context": "https://schema.org", "@type": "WebPage", "name": "Spy"},),
+    body='<div class="crawl"><h1>Spy cosmetics</h1><a href="/spy">Spy</a></div>',
+    robots="noindex",
+)
+
+
+def _index_pages() -> list[Path]:
+    return [FRONTEND / "index.html", FRONTEND / "dist" / "index.html"]
+
+
+@pytest.mark.parametrize("index", _index_pages(), ids=lambda p: p.parent.name)
+def test_render_page_finds_every_marker_in_the_real_index(index: Path):
+    if not index.exists():
+        pytest.skip(f"{index} not built")
+    rendered = render_page(index.read_text(encoding="utf-8"), FULL_PAGE)
+
+    scan = scan_page(rendered)
+    meta = _meta(rendered)
+    assert scan.title == FULL_PAGE.title
+    assert scan.canonical == FULL_PAGE.url
+    assert scan.robots == "noindex"
+    assert [json.loads(s) for s in scan.json_ld] == list(FULL_PAGE.json_ld)
+    assert "Spy cosmetics" in scan.root_text
+    assert scan.root_links == ["/spy"]
+    for key in ("og:title", "twitter:title"):
+        assert meta[key] == FULL_PAGE.title
+    for key in ("description", "og:description", "twitter:description"):
+        assert meta[key] == FULL_PAGE.description
+    for key in ("og:url",):
+        assert meta[key] == FULL_PAGE.url
+    for key in ("og:image", "twitter:image"):
+        assert meta[key] == FULL_PAGE.image
+    for key in ("og:image:alt", "twitter:image:alt"):
+        assert meta[key] == FULL_PAGE.image_alt
+
+
+def test_render_page_keeps_the_built_copy_for_none_fields():
+    built = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    rendered = render_page(built, Page(url="https://tf2.example/", image="https://tf2.example/i.png"))
+
+    before, after = scan_page(built), scan_page(rendered)
+    assert after.title == before.title
+    assert after.robots is None
+    assert after.json_ld == []
+    assert after.root_text == ""
+    for key in ("description", "og:title", "og:description", "og:image:alt"):
+        assert _meta(rendered)[key] == GENERIC[key]
+    assert after.canonical == "https://tf2.example/"
+
+
+def test_json_ld_cannot_close_its_script():
+    data = {"name": "</script><script>alert(1)</script>&"}
+    out = json_ld_script(data)
+
+    inner = out.removeprefix('<script type="application/ld+json">').removesuffix("</script>")
+    assert "<" not in inner and ">" not in inner and "&" not in inner
+    assert json.loads(inner) == data
+
+
+def test_render_page_escapes_the_title():
+    built = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    name = 'Hat "x" <b> \\1 & co'
+    rendered = render_page(built, Page(url="https://tf2.example/", image="i", title=name))
+
+    assert "<b>" not in rendered
+    assert scan_page(rendered).title == name
+    assert _meta(rendered)["og:title"] == name

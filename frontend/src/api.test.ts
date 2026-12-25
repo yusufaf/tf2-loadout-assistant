@@ -10,6 +10,7 @@ import {
   fetchLoadouts,
   fetchMe,
   formatLoadoutTotal,
+  formatPrice,
   LoadoutWriteUnconfirmedError,
   lookupCosmetics,
   MAX_COSMETIC_LOOKUP,
@@ -762,5 +763,24 @@ describe("formatLoadoutTotal", () => {
 
   it("keeps a known zero rather than dropping it", () => {
     expect(formatLoadoutTotal([item(metal(0))])).toBe("0 ref");
+  });
+});
+
+// Pinned against the same cases in tests/test_pages.py (format_price).
+describe("formatPrice", () => {
+  it.each([
+    ["metal", 2, null, "2 ref"],
+    ["metal", 2.5, null, "2.5 ref"],
+    ["metal", 10, null, "10 ref"],
+    ["keys", 20, null, "20 keys"],
+    ["metal", 100, null, "100 ref"],
+    ["metal", 2, 3, "2–3 ref"],
+    ["metal", 2, 0, "2 ref"],
+    ["usd", 1.5, null, "1.5 USD"],
+    ["gold", 1, null, "1 gold"],
+    ["metal", 0.125, null, "0.13 ref"],
+    ["metal", 1.005, null, "1 ref"],
+  ] as const)("%s %s %s -> %s", (currency, value, value_high, expected) => {
+    expect(formatPrice({ currency, value, value_high, ref_value: null })).toBe(expected);
   });
 });
