@@ -713,13 +713,13 @@ def create_app(
         build, items = found
         png = images.cached(build.cls, items)
         complete = True
-        if png is None and images.rendering(build.cls, items):
-            # Joining a render already under way costs nothing, so it isn't metered.
-            rendered = await images.render(build.cls, items)
-            png, complete = rendered.png, rendered.complete
-        elif png is None:
+        if png is None:
             key = client_key(request.scope, client_ip_header)
-            _throttle(limits.image if limits else None, key)
+            # Joining a render already under way draws nothing new, so it spends no rate
+            # token; it still holds a concurrency slot, since it holds one of Fly's
+            # request slots while it waits.
+            if not images.rendering(build.cls, items):
+                _throttle(limits.image if limits else None, key)
             slots = limits.image_concurrency if limits else None
             if slots is not None and not slots.try_acquire(key):
                 raise HTTPException(status_code=429, detail="too many image renders")

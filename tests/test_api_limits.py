@@ -185,14 +185,16 @@ def test_a_cached_image_is_served_past_the_burst():
     assert images.renders == 1
 
 
-def test_joining_a_render_in_flight_is_not_metered():
+def test_joining_a_render_in_flight_spends_no_rate_token():
+    client = _client(RateLimits(image=RateLimiter(1, 60)), images=_StubImages(in_flight=True))
+    assert [client.get("/og/b/1/spy/1.png").status_code for _ in range(3)] == [200] * 3
+
+
+def test_joining_a_render_in_flight_still_needs_a_concurrency_slot():
     slots = ConcurrencyLimiter(1, 1)
     assert slots.try_acquire("testclient")
-    client = _client(
-        RateLimits(image=RateLimiter(1, 60), image_concurrency=slots),
-        images=_StubImages(in_flight=True),
-    )
-    assert [client.get("/og/b/1/spy/1.png").status_code for _ in range(3)] == [200] * 3
+    client = _client(RateLimits(image_concurrency=slots), images=_StubImages(in_flight=True))
+    assert client.get("/og/b/1/spy/1.png").status_code == 429
 
 
 def test_a_render_that_raises_releases_its_concurrency_slot():

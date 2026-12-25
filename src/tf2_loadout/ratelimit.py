@@ -32,7 +32,8 @@ LORE_REFILL_SECONDS = 3.0
 REFRESH_BURST = 3  # per SteamID
 REFRESH_REFILL_SECONDS = 60.0
 # Loadout image renders (/og/b/...png) that miss the cache; hits are never metered, so
-# a popular link can't 429 a link-preview crawler.
+# a popular link can't 429 a link-preview crawler. A request that joins a render already
+# in flight spends no rate token but still holds a concurrency slot while it waits.
 IMAGE_BURST = 20  # per IP
 IMAGE_REFILL_SECONDS = 3.0
 IMAGE_MAX_CONCURRENT_PER_IP = 4
