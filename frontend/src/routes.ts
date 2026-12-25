@@ -146,6 +146,38 @@ export function withPath(
   return url.pathname + (qs ? `?${qs}` : "") + current.hash;
 }
 
+export const SITE_TITLE = "TF2 Loadout Assistant";
+
+/** Pinned against class_title in src/tf2_loadout/pages.py. */
+export function classTitle(cls: string): string {
+  return `${cls} cosmetics — ${SITE_TITLE}`;
+}
+
+/** Pinned against item_title in src/tf2_loadout/pages.py. */
+export function itemTitle(name: string): string {
+  return `${name} — ${SITE_TITLE}`;
+}
+
+/** The tab title for the bench. `opened` is the title the page loaded with: the
+ * server's, for the URL it opened at.
+ *
+ * Chosen by landing kind, never by identity: `openItem` and `loadShared` replace the
+ * landing object once their lookup resolves, and Back to `/` sets `HOME` again. Only
+ * the opened URL (or Back/Forward to it, or a Retry of its lookup) can be an item or
+ * build landing, since `changeClass` rewrites the entry it leaves, so `opened` always
+ * describes those. */
+export function documentTitle(held: Landing | null, cls: string, opened: string): string {
+  if (held === null) return classTitle(cls);
+  switch (held.kind) {
+    case "home":
+      return SITE_TITLE;
+    case "item":
+      return held.query ? itemTitle(held.query) : opened;
+    case "build":
+      return opened;
+  }
+}
+
 export function initialView(route: Route): InitialView {
   const home: InitialView = { cls: DEFAULT_CLASS, query: "", landing: HOME, badBuild: false };
   switch (route.kind) {

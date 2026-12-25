@@ -56,6 +56,7 @@ import {
   NO_LOADOUT,
   benchPath,
   buildPath,
+  documentTitle,
   initialView,
   itemClass,
   itemPath,
@@ -113,6 +114,8 @@ export default function App() {
   // (the sync effect, `changeClass`) or from Back/Forward (`arrive`).
   const [route] = useState<Route>(() => parseRoute(location));
   const [view] = useState(() => initialView(route));
+  // The server renders the opened URL's own title; read once, before any effect sets it.
+  const [openedTitle] = useState(() => document.title);
   const [cls, setCls] = useState(view.cls);
   const [query, setQuery] = useState(view.query);
   // The item, shared build or home page the URL still shows; null once the bench has
@@ -334,6 +337,12 @@ export default function App() {
     }, URL_SYNC_MS);
     return () => clearTimeout(urlTimer.current);
   }, [target]);
+
+  // The tab title follows the bench at once; only the URL write waits.
+  const title = documentTitle(held, cls, openedTitle);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
 
   // Load cosmetics whenever class or (debounced) query changes.
   useEffect(() => {
