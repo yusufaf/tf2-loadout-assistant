@@ -204,6 +204,7 @@ class TestService:
         first = asyncio.create_task(svc.render("Spy", [item(1)]))
         second = asyncio.create_task(svc.render("Spy", [item(1)]))
         await asyncio.sleep(0.05)
+        assert svc.rendering("Spy", [item(1)])
         release.set()
         a, b = await asyncio.gather(first, second)
         assert a == b

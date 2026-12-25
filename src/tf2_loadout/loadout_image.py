@@ -289,6 +289,10 @@ class LoadoutImageService:
         png = self._pngs.get(self._key(cls, items))
         return png if isinstance(png, bytes) else None
 
+    def rendering(self, cls: str, items: Sequence[Cosmetic]) -> bool:
+        """Whether this loadout is being drawn now, so ``render`` would join that draw."""
+        return self._key(cls, items) in self._in_flight
+
     async def render(self, cls: str, items: Sequence[Cosmetic]) -> RenderedImage:
         """Draw ``items``; a request for a loadout already being drawn waits for that
         render instead of fetching and drawing it again (a new link's unfurlers tend

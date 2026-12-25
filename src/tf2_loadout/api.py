@@ -674,15 +674,20 @@ def create_app(
                 items.append(to_out(cosmetic))
         return {"items": items, "missing": missing}
 
-    def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        """A share payload's class and the known items that class can wear, or None
-        when nothing is left to draw. The tray keeps its items across a class switch,
-        so a link can name a Pyro with a Spy hat; a picture headed with the class
-        leaves those out rather than mislabel them. The build is rebuilt from the kept
-        items, so a dropped id never reaches an image URL or the image cache key."""
+    def known_ids(payload: str) -> SharedBuild | None:
+        """A share payload with the ids the catalog doesn't know dropped: what the
+        link opens as, so what a preview card may link back to."""
         build = decode_build(payload)
         if build is None:
             return None
+        return SharedBuild(build.cls, tuple(d for d in build.defindexes if catalog.get(d)))
+
+    def drawable(build: SharedBuild) -> tuple[SharedBuild, list[Cosmetic]] | None:
+        """The items of a known build its class can wear, or None when nothing is left
+        to draw. The tray keeps its items across a class switch, so a link can name a
+        Pyro with a Spy hat; a picture headed with the class leaves those out rather
+        than mislabel them. The build is rebuilt from the kept items, so a dropped id
+        never reaches an image URL or the image cache key."""
         kept = [
             c
             for d in build.defindexes
@@ -691,6 +696,10 @@ def create_app(
         if not kept:
             return None
         return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept
+
+    def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
+        build = known_ids(payload)
+        return drawable(build) if build is not None else None
 
     # A real path, not under an API prefix: link-preview crawlers fetch it straight
     # from og:image. ".png" can't be a slot, so stripping it is unambiguous.
@@ -704,7 +713,11 @@ def create_app(
         build, items = found
         png = images.cached(build.cls, items)
         complete = True
-        if png is None:
+        if png is None and images.rendering(build.cls, items):
+            # Joining a render already under way costs nothing, so it isn't metered.
+            rendered = await images.render(build.cls, items)
+            png, complete = rendered.png, rendered.complete
+        elif png is None:
             key = client_key(request.scope, client_ip_header)
             _throttle(limits.image if limits else None, key)
             slots = limits.image_concurrency if limits else None
@@ -967,19 +980,21 @@ def create_app(
 
         Built from PUBLIC_BASE_URL, never the request. Titles and descriptions stay
         generic for now (#36); without the image tag no crawler would ever fetch
-        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL.
+        /og/b/. ``og:url`` changes with it, since Facebook re-scrapes that URL: it keeps
+        every known item, the ones the picture leaves out included, so the card opens
+        the loadout that was shared.
         """
         if images is None or canonical_origin is None or not path.startswith("/b/"):
             return None
-        found = known_build(path.removeprefix("/b/"))
-        if found is None:
+        shared = known_ids(path.removeprefix("/b/"))
+        found = drawable(shared) if shared is not None else None
+        if shared is None or found is None:
             return None
         build, items = found
-        payload = encode_build(build)
-        image = f"{canonical_origin}/og/b/{payload}.png"
+        image = f"{canonical_origin}/og/b/{encode_build(build)}.png"
         alt = f"{build.cls} loadout: {', '.join(c.name for c in items)}"
         return {
-            "og:url": f"{canonical_origin}/b/{payload}",
+            "og:url": f"{canonical_origin}/b/{encode_build(shared)}",
             "og:image": image,
             "og:image:alt": alt,
             "twitter:image": image,

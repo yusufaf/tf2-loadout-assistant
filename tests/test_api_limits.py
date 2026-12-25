@@ -147,10 +147,16 @@ def test_lore_429s_past_the_burst():
 class _StubImages:
     """Renders until ``cache_after`` renders, then serves from cache; can be told to raise."""
 
-    def __init__(self, *, cache_after: int | None = None, fail: bool = False) -> None:
+    def __init__(
+        self, *, cache_after: int | None = None, fail: bool = False, in_flight: bool = False
+    ) -> None:
         self.renders = 0
         self.cache_after = cache_after
         self.fail = fail
+        self.in_flight = in_flight
+
+    def rendering(self, cls, items):
+        return self.in_flight
 
     def cached(self, cls, items):
         if self.cache_after is not None and self.renders >= self.cache_after:
@@ -177,6 +183,16 @@ def test_a_cached_image_is_served_past_the_burst():
     client = _client(RateLimits(image=RateLimiter(1, 60)), images=images)
     assert [client.get("/og/b/1/spy/1.png").status_code for _ in range(4)] == [200] * 4
     assert images.renders == 1
+
+
+def test_joining_a_render_in_flight_is_not_metered():
+    slots = ConcurrencyLimiter(1, 1)
+    assert slots.try_acquire("testclient")
+    client = _client(
+        RateLimits(image=RateLimiter(1, 60), image_concurrency=slots),
+        images=_StubImages(in_flight=True),
+    )
+    assert [client.get("/og/b/1/spy/1.png").status_code for _ in range(3)] == [200] * 3
 
 
 def test_a_render_that_raises_releases_its_concurrency_slot():

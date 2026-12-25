@@ -376,9 +376,11 @@ def test_items_the_class_cannot_wear_never_reach_the_tags(real_dist):
     ]
     client = _meta_client(real_dist, items)
 
-    meta = _meta(client.get("/b/1/spy/1-2").text)
+    meta = _meta(client.get("/b/1/spy/1-2-999999").text)
     assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
     assert meta["og:image:alt"] == "Spy loadout: Spy Fedora"
+    # The card still opens the loadout as shared, less only the unknown id.
+    assert meta["og:url"] == f"{BASE}/b/1/spy/1-2"
     assert client.get("/b/1/spy/2").content == (FRONTEND / "index.html").read_bytes()
 
 
