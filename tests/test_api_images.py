@@ -19,6 +19,7 @@ from tf2_loadout.pricing import PricingService
 CDN = "https://media.steampowered.com/apps/440/icons/"
 FEDORA = Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",), image_url_large=f"{CDN}1.png")
 MASK = Cosmetic(2, "Spy Mask", frozenset({"face"}), ("Spy",), image_url_large=f"{CDN}2.png")
+PYRO_HAT = Cosmetic(3, "Pyro Hat", frozenset({"hat"}), ("Pyro",), image_url_large=f"{CDN}3.png")
 
 
 def _png() -> bytes:
@@ -41,7 +42,7 @@ class _Cdn:
 
 def _client(tmp_path, cdn: _Cdn | None = None, *, images: bool = True, **kwargs) -> TestClient:
     service = LoadoutImageService(tmp_path, transport=httpx.MockTransport(cdn or _Cdn())) if images else None
-    app = create_app(CatalogService([FEDORA, MASK]), PricingService({}), images=service, **kwargs)
+    app = create_app(CatalogService([FEDORA, MASK, PYRO_HAT]), PricingService({}), images=service, **kwargs)
     return TestClient(app)
 
 
@@ -100,6 +101,14 @@ def test_a_broken_empty_or_unknown_loadout_is_a_404(tmp_path):
         res = client.get(path)
         assert res.status_code == 404, path
         assert res.headers["content-type"] == "application/json"
+
+
+def test_items_the_class_cannot_wear_are_left_out(tmp_path):
+    client = _client(tmp_path)
+
+    assert client.get("/og/b/1/pyro/1.png").status_code == 404
+    assert client.get("/og/b/1/pyro/1.png").json() == {"detail": "no loadout to draw"}
+    assert client.get("/og/b/1/spy/1.png").content == client.get("/og/b/1/spy/1-3.png").content
 
 
 def test_without_the_png_suffix_is_a_404(tmp_path):

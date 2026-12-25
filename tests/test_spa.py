@@ -369,6 +369,19 @@ def test_unknown_ids_never_reach_the_tags(real_dist):
     assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
 
 
+def test_items_the_class_cannot_wear_never_reach_the_tags(real_dist):
+    items = [
+        Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",)),
+        Cosmetic(2, "Pyro Hat", frozenset({"hat"}), ("Pyro",)),
+    ]
+    client = _meta_client(real_dist, items)
+
+    meta = _meta(client.get("/b/1/spy/1-2").text)
+    assert meta["og:image"] == f"{BASE}/og/b/1/spy/1.png"
+    assert meta["og:image:alt"] == "Spy loadout: Spy Fedora"
+    assert client.get("/b/1/spy/2").content == (FRONTEND / "index.html").read_bytes()
+
+
 def test_an_item_name_is_escaped(real_dist):
     odd = Cosmetic(1, 'Hat "x" <b> \\1', frozenset({"hat"}), ("Spy",))
     r = _meta_client(real_dist, [odd]).get("/b/1/spy/1")

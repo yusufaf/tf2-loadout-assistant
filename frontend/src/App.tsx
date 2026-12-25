@@ -46,6 +46,7 @@ import { mergeFresh } from "./savedLoadouts";
 import {
   decodeLoadout,
   imageFilename,
+  imageItems,
   imagePath,
   shareUrl,
   type SharedBuild,
@@ -102,6 +103,9 @@ function writeUrl(method: "pushState" | "replaceState", target: string): void {
 const EXPORT_URL_LIFETIME_MS = 40_000;
 const IMAGE_FAILED_NOTE = "Couldn't make the image. Try again in a moment.";
 const IMAGE_PARTIAL_NOTE = "Some icons didn't load. Try again for the full image.";
+const IMAGE_LEFT_OUT_NOTE = "The image leaves out items this class can't wear.";
+const IMAGE_NONE_FIT_NOTE = "None of these items fit this class, so there's nothing to draw.";
+const IMAGE_NOTES = [IMAGE_FAILED_NOTE, IMAGE_PARTIAL_NOTE, IMAGE_LEFT_OUT_NOTE, IMAGE_NONE_FIT_NOTE];
 
 const BENCH_UNREACHABLE = "Can't reach the bench. Is the API running?";
 
@@ -611,15 +615,21 @@ export default function App() {
   }
 
   async function downloadImage() {
+    for (const note of IMAGE_NOTES) unpinNote(note);
+    const drawn = imageItems(cls, loadout);
+    if (drawn.length === 0) {
+      pinNote(IMAGE_NONE_FIT_NOTE);
+      return;
+    }
     // Fixed before the await, so switching class mid-request can't rename the file.
-    const path = imagePath(cls, loadout);
+    const path = imagePath(cls, drawn);
     const filename = imageFilename(cls);
-    unpinNote(IMAGE_FAILED_NOTE);
-    unpinNote(IMAGE_PARTIAL_NOTE);
+    const leftOut = drawn.length < loadout.length;
     setImageBusy(true);
     try {
       const { blob, complete } = await fetchLoadoutImage(path);
       saveBlob(blob, filename);
+      if (leftOut) pinNote(IMAGE_LEFT_OUT_NOTE);
       if (!complete) pinNote(IMAGE_PARTIAL_NOTE);
     } catch {
       pinNote(IMAGE_FAILED_NOTE);

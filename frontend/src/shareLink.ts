@@ -83,6 +83,12 @@ function decodeLegacy(param: string): SharedBuild | null {
   }
 }
 
+/** What the loadout image draws: the tray keeps its items across a class switch, and a
+ * picture headed with the class leaves out the ones it can't wear (as the server does). */
+export function imageItems(cls: string, items: Cosmetic[]): Cosmetic[] {
+  return items.filter((i) => i.used_by_classes.includes(cls));
+}
+
 /** The server-drawn picture of this loadout (the same one a shared link previews with). */
 export function imagePath(cls: string, items: Cosmetic[]): string {
   return `/og/b/${encodeLoadout(cls, items)}.png`;

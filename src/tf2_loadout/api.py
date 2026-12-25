@@ -675,13 +675,19 @@ def create_app(
         return {"items": items, "missing": missing}
 
     def known_build(payload: str) -> tuple[SharedBuild, list[Cosmetic]] | None:
-        """A share payload's class and the items the catalog knows, or None when nothing
-        is left to draw. The build is rebuilt from the known items, so an unknown id
-        never reaches an image URL or the image cache key."""
+        """A share payload's class and the known items that class can wear, or None
+        when nothing is left to draw. The tray keeps its items across a class switch,
+        so a link can name a Pyro with a Spy hat; a picture headed with the class
+        leaves those out rather than mislabel them. The build is rebuilt from the kept
+        items, so a dropped id never reaches an image URL or the image cache key."""
         build = decode_build(payload)
         if build is None:
             return None
-        kept = [c for d in build.defindexes if (c := catalog.get(d))]
+        kept = [
+            c
+            for d in build.defindexes
+            if (c := catalog.get(d)) is not None and build.cls in c.used_by_classes
+        ]
         if not kept:
             return None
         return SharedBuild(build.cls, tuple(c.defindex for c in kept)), kept

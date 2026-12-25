@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CLASSES } from "./classes";
-import { decodeLoadout, encodeLoadout, imageFilename, imagePath } from "./shareLink";
+import {
+  decodeLoadout,
+  encodeLoadout,
+  imageFilename,
+  imageItems,
+  imagePath,
+} from "./shareLink";
 import { MAX_EQUIPPED } from "./conflicts";
 import type { Cosmetic } from "./api";
 
@@ -38,6 +44,14 @@ describe("encodeLoadout", () => {
 describe("loadout image", () => {
   it("points at the server-drawn picture of the same payload", () => {
     expect(imagePath("Spy", items([5, 7]))).toBe("/og/b/1/spy/5-7.png");
+  });
+
+  it("draws only the items the class can wear", () => {
+    const fedora = { defindex: 1, used_by_classes: ["Spy"] } as Cosmetic;
+    const allClass = { defindex: 2, used_by_classes: [...CLASSES] } as Cosmetic;
+    const pyroHat = { defindex: 3, used_by_classes: ["Pyro"] } as Cosmetic;
+    expect(imageItems("Spy", [fedora, allClass, pyroHat])).toEqual([fedora, allClass]);
+    expect(imageItems("Pyro", [fedora])).toEqual([]);
   });
 
   it("names the download after the class", () => {
