@@ -10,7 +10,7 @@ import {
   priceAge,
   trayClashes,
   type ItemLoad,
-} from "./itemPage";
+} from "./itemDetail";
 
 const MATRIX: ConflictMatrix = { whole_head: ["hat"], hat: ["whole_head"] };
 

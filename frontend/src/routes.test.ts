@@ -16,6 +16,7 @@ import {
   itemSlug,
   itemTitle,
   landingHolds,
+  leavingPath,
   parseRoute,
   settleLanding,
   urlPath,
@@ -126,11 +127,12 @@ describe("landingHolds and settleLanding", () => {
     expect(landingHolds(HOME, bench("Scout"))).toBe(false);
   });
 
-  it("holds an item while its class and search are unchanged", () => {
-    const item: Landing = { kind: "item", path: "/item/1-x", cls: "Spy", query: "X" };
-    expect(landingHolds(item, bench("Spy", "X", tray))).toBe(true);
-    expect(landingHolds(item, bench("Spy", "Xy"))).toBe(false);
-    expect(landingHolds(item, bench("Scout", "X"))).toBe(false);
+  it("holds an item page through tray edits, until a search or a class change", () => {
+    const item: Landing = { kind: "item", defindex: 1, path: "/item/1-x", cls: "Spy", name: "X" };
+    expect(landingHolds(item, bench("Spy"))).toBe(true);
+    expect(landingHolds(item, bench("Spy", "", tray))).toBe(true);
+    expect(landingHolds(item, bench("Spy", "f"))).toBe(false);
+    expect(landingHolds(item, bench("Scout"))).toBe(false);
   });
 
   it("holds a build only while the tray is the same array", () => {
@@ -151,10 +153,33 @@ describe("urlPath", () => {
   it("shows a held landing's path, else the bench", () => {
     const b = { cls: "Spy", query: "hat", loadout: NO_LOADOUT };
     expect(urlPath(HOME, b)).toBe("/");
-    expect(urlPath({ kind: "item", path: "/item/1-x", cls: "Spy", query: "hat" }, b)).toBe(
-      "/item/1-x"
-    );
+    expect(
+      urlPath({ kind: "item", defindex: 1, path: "/item/1-x", cls: "Spy", name: null }, b)
+    ).toBe("/item/1-x");
     expect(urlPath(null, b)).toBe("/spy?q=hat");
+  });
+});
+
+describe("leavingPath", () => {
+  it("keeps home and item entries as they are", () => {
+    expect(leavingPath(HOME, "Spy", "")).toBe("/");
+    expect(
+      leavingPath(
+        { kind: "item", defindex: 1, path: "/item/1-x", cls: "Scout", name: "X" },
+        "Scout",
+        ""
+      )
+    ).toBe("/item/1-x");
+  });
+
+  it("turns a build into a plain bench, so Back never loads it over the tray", () => {
+    expect(
+      leavingPath({ kind: "build", path: "/b/1/spy/1", cls: "Spy", loadout: [] }, "Spy", "hat")
+    ).toBe("/spy?q=hat");
+  });
+
+  it("settles a plain bench to its class and search", () => {
+    expect(leavingPath(null, "Pyro", "mask")).toBe("/pyro?q=mask");
   });
 });
 
@@ -200,9 +225,24 @@ describe("initialView", () => {
     expect(initialView(at("/item/30085-anything"))).toEqual({
       cls: DEFAULT_CLASS,
       query: "",
-      landing: { kind: "item", path: "/item/30085-anything", cls: DEFAULT_CLASS, query: "" },
+      landing: {
+        kind: "item",
+        defindex: 30085,
+        path: "/item/30085-anything",
+        cls: DEFAULT_CLASS,
+        name: null,
+      },
       badBuild: false,
     });
+  });
+
+  it("opens an item on the class already in use, and nothing else", () => {
+    expect(initialView(at("/item/30085"), "Heavy")).toMatchObject({
+      cls: "Heavy",
+      landing: { kind: "item", cls: "Heavy" },
+    });
+    expect(initialView(at("/"), "Heavy").cls).toBe(DEFAULT_CLASS);
+    expect(initialView(at("/scout"), "Heavy").cls).toBe("Scout");
   });
 
   it("opens a build on its class and holds it on the empty tray", () => {
@@ -255,8 +295,14 @@ describe("initialView", () => {
 });
 
 describe("documentTitle", () => {
-  const opened = "Opened — TF2 Loadout Assistant";
-  const item = (query: string): Landing => ({ kind: "item", path: "/item/1", cls: "Spy", query });
+  const opened = { path: "/item/1", title: "Opened — TF2 Loadout Assistant" };
+  const item = (name: string | null, path = "/item/1"): Landing => ({
+    kind: "item",
+    defindex: 1,
+    path,
+    cls: "Spy",
+    name,
+  });
   const build = (): Landing => ({ kind: "build", path: "/b/1/spy/1", cls: "Spy", loadout: [] });
 
   // Pinned against class_title / item_title in src/tf2_loadout/pages.py.
@@ -275,7 +321,11 @@ describe("documentTitle", () => {
   });
 
   it("keeps the opened title while an item lookup hasn't named it", () => {
-    expect(documentTitle(item(""), "Spy", opened)).toBe(opened);
+    expect(documentTitle(item(null), "Spy", opened)).toBe(opened.title);
+  });
+
+  it("doesn't lend the opened title to another item still loading", () => {
+    expect(documentTitle(item(null, "/item/2"), "Spy", opened)).toBe("TF2 Loadout Assistant");
   });
 
   it("names a resolved item, whichever landing object carries it", () => {
@@ -288,7 +338,7 @@ describe("documentTitle", () => {
   });
 
   it("gives a build the opened title, also after a Retry re-sets the landing", () => {
-    expect(documentTitle(build(), "Spy", opened)).toBe(opened);
-    expect(documentTitle(build(), "Pyro", opened)).toBe(opened);
+    expect(documentTitle(build(), "Spy", opened)).toBe(opened.title);
+    expect(documentTitle(build(), "Pyro", opened)).toBe(opened.title);
   });
 });
