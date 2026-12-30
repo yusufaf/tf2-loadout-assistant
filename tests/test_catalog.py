@@ -302,3 +302,15 @@ def test_parse_keeps_the_large_icon_url():
     [cosmetic] = parse_schema_items([raw])
 
     assert cosmetic.image_url_large == "https://media.steampowered.com/apps/440/icons/x_large.png"
+
+
+def test_merge_carries_valves_description():
+    raw = {**SCHEMA_HAT, "item_description": "Smells of victory.\nAnd cheese."}
+    [cosmetic] = merge_catalog([raw], {116: frozenset({"hat"})})
+    assert cosmetic.description == "Smells of victory.\nAnd cheese."
+
+
+@pytest.mark.parametrize("extra", [{}, {"item_description": ""}, {"item_description": None}])
+def test_merge_reads_a_missing_description_as_none(extra):
+    [cosmetic] = merge_catalog([{**SCHEMA_HAT, **extra}], {116: frozenset({"hat"})})
+    assert cosmetic.description is None

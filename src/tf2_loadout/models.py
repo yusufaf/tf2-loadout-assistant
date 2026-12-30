@@ -56,3 +56,6 @@ class Cosmetic:
     # The schema's 512x512 icon. Only the loadout image draws it, so the API's
     # CosmeticOut doesn't carry it.
     image_url_large: str | None = None
+    # Valve's in-game text. Only the item page shows it, so the API sends it with a
+    # single item and never in a list.
+    description: str | None = None

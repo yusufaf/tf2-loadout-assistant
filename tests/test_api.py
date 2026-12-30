@@ -8,6 +8,7 @@ import asyncio
 import json
 import time
 
+import anyio
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -24,6 +25,9 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models import Model
 
+from tf2_wiki_mcp.client import WikiError
+
+from tf2_loadout import api
 from tf2_loadout.agent import LoadoutAgentService, LoadoutDeps, build_agent
 from tf2_loadout.build_info import DATA_FILES, BuildInfo
 from tf2_loadout.models import Cosmetic, Price
@@ -152,10 +156,58 @@ def test_get_single_cosmetic_and_404():
     assert client.get("/cosmetics/999").status_code == 404
 
 
+def test_only_the_single_item_carries_a_description():
+    catalog = CatalogService(
+        [
+            Cosmetic(1, "Hat", frozenset({"hat"}), ("Spy",), description="Smells of victory."),
+            Cosmetic(2, "Cap", frozenset({"hat"}), ("Spy",)),
+        ]
+    )
+    client = TestClient(create_app(catalog, PricingService({})))
+
+    assert client.get("/cosmetics/1").json()["description"] == "Smells of victory."
+    assert client.get("/cosmetics/2").json()["description"] is None
+    # A class list is ~600 items, and nothing there shows it.
+    assert all("description" not in c for c in client.get("/cosmetics").json()["items"])
+
+
 def test_lore_endpoint_returns_summary():
     r = _client().get("/lore/1")
     assert r.status_code == 200
     assert "dapper cosmetic item for the Spy" in r.json()["summary"]
+
+
+def _lore_client(wiki) -> TestClient:
+    catalog = CatalogService([Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",))])
+    return TestClient(create_app(catalog, PricingService({}), LoreService(wiki)))
+
+
+def test_lore_miss_is_a_404():
+    class NoPage:
+        async def query(self, **params):
+            raise WikiError("missingtitle: The page you specified doesn't exist.")
+
+    r = _lore_client(NoPage()).get("/lore/1")
+    assert (r.status_code, r.json()["detail"]) == (404, "no lore found")
+
+
+def test_lore_wiki_failure_is_a_502_not_a_miss():
+    class Down:
+        async def query(self, **params):
+            raise RuntimeError("boom")
+
+    r = _lore_client(Down()).get("/lore/1")
+    assert (r.status_code, r.json()["detail"]) == (502, "wiki unavailable")
+
+
+def test_a_slow_wiki_is_cut_off_with_a_502(monkeypatch):
+    class Slow:
+        async def query(self, **params):
+            await anyio.sleep(30)
+
+    monkeypatch.setattr(api, "LORE_TIMEOUT_SECONDS", 0.01)
+    r = _lore_client(Slow()).get("/lore/1")
+    assert (r.status_code, r.json()["detail"]) == (502, "wiki unavailable")
 
 
 def test_lore_endpoint_survives_a_corrupt_cache_file(tmp_path):
