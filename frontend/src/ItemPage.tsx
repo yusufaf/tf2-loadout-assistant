@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { backpackUrl, fetchLore, formatPrice, wikiUrl, type Cosmetic, type Lore } from "./api";
+import { CLASSES } from "./classes";
 import type { ConflictMatrix } from "./conflicts";
 import {
   PAIRS_SHOWN,
@@ -327,7 +328,7 @@ export default function ItemPage({
           <>
             <dt>Worn by</dt>
             <dd>
-              {item.used_by_classes.map((c) => (
+              {CLASSES.filter((c) => item.used_by_classes.includes(c)).map((c) => (
                 <button
                   key={c}
                   type="button"
