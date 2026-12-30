@@ -141,7 +141,9 @@ def merge_catalog(
             Cosmetic(
                 defindex=raw["defindex"],
                 name=raw.get("item_name") or raw["name"],
-                equip_regions=regions,
+                # The game matches region names case-insensitively, and Valve spells one
+                # of them both "back" and "Back".
+                equip_regions=frozenset(r.lower() for r in regions),
                 used_by_classes=_used_by_classes(raw),
                 item_slot=raw.get("item_slot"),
                 image_url=_https(raw.get("image_url")),

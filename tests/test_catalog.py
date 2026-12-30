@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from tf2_loadout.catalog import ALL_CLASSES, merge_catalog, parse_schema_items
-from tf2_loadout.models import ItemAttrs
+from tf2_loadout.conflicts import find_conflicts
+from tf2_loadout.models import Cosmetic, ItemAttrs
 from tf2_loadout.security_headers import CSP_DIRECTIVES
 
 
@@ -314,3 +315,14 @@ def test_merge_carries_valves_description():
 def test_merge_reads_a_missing_description_as_none(extra):
     [cosmetic] = merge_catalog([{**SCHEMA_HAT, **extra}], {116: frozenset({"hat"})})
     assert cosmetic.description is None
+
+
+def test_region_names_fold_case():
+    # Valve spells one region both "back" and "Back"; the game compares them
+    # case-insensitively, so the two must clash here too.
+    [cosmetic] = merge_catalog([HAT], {116: frozenset({"Back"})})
+    other = Cosmetic(2, "Backpack", frozenset({"back"}), ("Scout",))
+
+    assert cosmetic.equip_regions == frozenset({"back"})
+    [conflict] = find_conflicts([cosmetic, other])
+    assert conflict.regions == frozenset({"back"})
