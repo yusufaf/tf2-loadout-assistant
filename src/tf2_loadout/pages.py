@@ -22,6 +22,7 @@ from tf2_loadout.catalog import ALL_CLASSES, CatalogService
 from tf2_loadout.conflicts import blocked_regions
 from tf2_loadout.models import Cosmetic, Price
 from tf2_loadout.pricing import PricingService
+from tf2_loadout.regions import classes_phrase, or_list
 from tf2_loadout.share_link import (
     SharedBuild,
     drawable,
@@ -73,20 +74,6 @@ def item_title(name: str) -> str:
 
 def _wearers(c: Cosmetic) -> list[str]:
     return [cls for cls in ALL_CLASSES if cls in c.used_by_classes]
-
-
-def _or_list(words: Sequence[str]) -> str:
-    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
-
-
-def _classes_phrase(classes: Sequence[str]) -> str | None:
-    if not classes:
-        return None
-    if len(classes) == len(ALL_CLASSES):
-        return "all classes"
-    if len(classes) == 1:
-        return classes[0]
-    return f"{', '.join(classes[:-1])} and {classes[-1]}"
 
 
 def item_class(c: Cosmetic) -> str | None:
@@ -189,13 +176,13 @@ class SitePages:
 
     def _item(self, c: Cosmetic) -> Page:
         wearers = _wearers(c)
-        phrase = _classes_phrase(wearers)
+        phrase = classes_phrase(wearers)
         for_whom = f" for {phrase}" if phrase else ""
         blocked = sorted(blocked_regions(c.equip_regions, self.catalog.conflict_matrix))
         description = (
             f"{c.name}: a TF2 cosmetic{for_whom}. "
             f"Equip regions: {', '.join(sorted(c.equip_regions))}. "
-            f"Can't be worn with other {_or_list(blocked)} cosmetics."
+            f"Can't be worn with other {or_list(blocked)} cosmetics."
         )
         if c.paintable:
             description += " Paintable."

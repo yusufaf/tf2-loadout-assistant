@@ -77,6 +77,7 @@ from tf2_loadout.ratelimit import (
     RateLimits,
     client_key,
 )
+from tf2_loadout.regions import build_regions, regions_summary
 from tf2_loadout.security_headers import SecurityHeaders
 from tf2_loadout.share_link import SharedBuild, drawable, known_ids
 from tf2_loadout.spa import SpaFiles
@@ -263,6 +264,20 @@ class CosmeticOut(BaseModel):
 
 class CosmeticDetailOut(CosmeticOut):
     description: str | None
+
+
+class RegionOut(BaseModel):
+    slug: str
+    label: str
+    total: int
+    classes: dict[str, int]
+    blocks: list[str]
+    summary: str
+
+
+class RegionsOut(BaseModel):
+    summary: str
+    regions: list[RegionOut]
 
 
 class ConflictOut(BaseModel):
@@ -497,6 +512,23 @@ def create_app(
     # Pricing is fixed for the app's life, so this is computed once.
     prices_as_of = pricing.as_of()
 
+    # So is the catalog.
+    regions = build_regions(catalog)
+    regions_out = RegionsOut(
+        summary=regions_summary(regions),
+        regions=[
+            RegionOut(
+                slug=r.slug,
+                label=r.label,
+                total=len(r.items),
+                classes=dict(r.classes),
+                blocks=list(r.blocks),
+                summary=r.summary,
+            )
+            for r in regions.values()
+        ],
+    )
+
     def to_out(cosmetic: Cosmetic) -> CosmeticOut:
         price = pricing.get(cosmetic.defindex)
         return CosmeticOut(
@@ -658,6 +690,12 @@ def create_app(
                 for region, others in catalog.conflict_matrix.items()
             }
         }
+
+    @app.get("/equip-regions")
+    def equip_regions() -> RegionsOut:
+        """What the region pages say. Counts only: they list the class's items from the
+        ``/cosmetics`` answer the bench already holds."""
+        return regions_out
 
     @app.get("/cosmetics/{defindex}")
     def get_cosmetic(defindex: int) -> CosmeticDetailOut:
