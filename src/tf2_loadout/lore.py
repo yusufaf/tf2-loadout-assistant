@@ -27,6 +27,10 @@ MISS_TTL_SECONDS = 24 * 3600
 _NO_PAGE_CODES = frozenset({"missingtitle", "invalidtitle"})
 
 
+class LoreUnavailable(RuntimeError):
+    """The wiki couldn't be read, so whether the item has lore is unknown."""
+
+
 @dataclass(frozen=True)
 class ItemLore:
     name: str
@@ -63,6 +67,15 @@ class LoreService:
         return self._cache_dir / "lore" / f"{_slug(name)}-{_name_digest(name)}.json"
 
     async def get_lore(self, item_name: str) -> ItemLore | None:
+        """``lookup`` for callers that treat an outage like a miss (the advisor)."""
+        try:
+            return await self.lookup(item_name)
+        except LoreUnavailable:
+            return None
+
+    async def lookup(self, item_name: str) -> ItemLore | None:
+        """The item's lore, or None when the wiki has none. Raises ``LoreUnavailable``
+        when the wiki couldn't be read."""
         cache_file = self._cache_file(item_name)
         if cache_file:
             cached = self._read_cache(cache_file)
@@ -77,7 +90,8 @@ class LoreService:
             )
         except Exception as exc:
             if not _is_missing_page(exc):
-                return None  # transient; deliberately not cached
+                # Transient, so deliberately not cached.
+                raise LoreUnavailable(item_name) from exc
             data = {}
         parse = data.get("parse", {})
         summary = _lead_from_wikitext(parse.get("wikitext") or "")
@@ -118,11 +132,15 @@ def _lead_from_wikitext(wikitext: str) -> str | None:
     s = re.sub(r"<ref[^>]*>.*?</ref>", "", s, flags=re.S | re.I)
     s = re.sub(r"<ref[^>]*/>", "", s, flags=re.I)
     s = re.sub(r"<!--.*?-->", "", s, flags=re.S)
+    # {{cl|Heavy}} is the wiki's class link: dropped with the other templates, it would
+    # leave "a cosmetic item for the ."
+    s = re.sub(r"\{\{\s*cl\s*\|\s*([^{}|]+?)\s*(?:\|[^{}]*)?\}\}", r"\1", s, flags=re.I)
     # remove templates iteratively (handles nesting)
     prev = None
     while prev != s:
         prev = s
         s = re.sub(r"\{\{[^{}]*\}\}", "", s, flags=re.S)
+    s = re.sub(r"[ \t]*\([ \t]*\)", "", s)  # brackets that held only a template
     s = re.sub(r"\[\[(?:File|Image):[^\]]*\]\]", "", s, flags=re.I)
     s = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", s)  # [[a|b]] -> b
     s = re.sub(r"\[\[([^\]]*)\]\]", r"\1", s)  # [[a]] -> a

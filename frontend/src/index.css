@@ -381,7 +381,8 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: var(--s2);
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
   margin-top: auto; /* pin price row to card bottom regardless of name wrap */
 }
 .price {
@@ -414,6 +415,10 @@ button {
 .bptf:focus-visible {
   outline: var(--focus);
   outline-offset: 2px;
+}
+.cell-links {
+  display: flex;
+  gap: var(--s2);
 }
 .regions {
   display: flex;
@@ -569,6 +574,129 @@ button {
 .status.error {
   color: var(--stamp);
   font-weight: 600;
+}
+
+/* ---- Item page ---- */
+.item-page {
+  background: var(--paper-lit);
+  border: var(--bd);
+  border-top: 4px solid var(--gold-deep); /* quality edge, as .cell */
+  box-shadow: var(--shadow);
+  padding: var(--s4);
+  font-size: var(--t-md);
+  line-height: 1.5;
+}
+.item-page p {
+  margin: var(--s2) 0;
+}
+.item-page > section {
+  margin-top: var(--s4);
+  border-top: var(--bd);
+  padding-top: var(--s3);
+}
+.item-page h2 {
+  font-size: var(--t-xl);
+  text-transform: uppercase;
+}
+.item-page h3 {
+  font-size: var(--t-md);
+  text-transform: uppercase;
+}
+.item-page a:not(.bptf) {
+  color: var(--ink);
+}
+.item-page a:not(.bptf):hover {
+  color: var(--orange);
+}
+.item-page a:focus-visible,
+.item-page h2:focus-visible,
+.item-page .save-btn:focus-visible {
+  outline: var(--focus);
+  outline-offset: 2px;
+}
+.item-page .item-back {
+  margin-top: 0;
+  font-size: var(--t-sm);
+}
+.item-head {
+  display: flex;
+  gap: var(--s4);
+  align-items: flex-start;
+}
+.item-head > img {
+  width: 128px;
+  height: 128px;
+  flex: none;
+  object-fit: contain;
+  background: var(--paper-lit-cool);
+  border: 1px solid var(--paper-edge);
+}
+.item-head > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  min-width: 0;
+}
+.item-head .save-btn {
+  flex: none;
+}
+.item-page .item-verdict {
+  margin: 0;
+  font-weight: 600;
+}
+.item-verdict.clash {
+  color: var(--stamp);
+}
+.item-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--s2) var(--s4);
+  align-items: baseline;
+  margin: var(--s4) 0;
+}
+.item-facts dt {
+  font-family: var(--font-display);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+.item-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+}
+.item-quote {
+  margin: var(--s4) 0;
+  padding-left: var(--s3);
+  border-left: 4px solid var(--paper-edge);
+  white-space: pre-line; /* Valve writes line breaks */
+}
+.item-page .item-credit {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+}
+.pair-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pair-list small {
+  display: block;
+  margin-top: var(--s0);
+  font-family: var(--font-body);
+  font-size: var(--t-xs);
+  font-weight: 500;
+}
+.slot.clash small {
+  color: var(--stamp);
 }
 
 .site-footer {

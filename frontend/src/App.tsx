@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchCosmetic,
+  fetchCosmeticDetail,
   fetchCosmetics,
   fetchConflicts,
   fetchConflictMatrix,
@@ -41,6 +41,8 @@ import {
 import { MAX_EQUIPPED, type ConflictMatrix } from "./conflicts";
 import { CLASSES } from "./classes";
 import FilterBar from "./FilterBar";
+import ItemPage from "./ItemPage";
+import { isPlainClick, loadFor, type ItemLoad } from "./itemDetail";
 import { useSavedLoadouts } from "./useSavedLoadouts";
 import { mergeFresh } from "./savedLoadouts";
 import {
@@ -60,6 +62,7 @@ import {
   initialView,
   itemClass,
   itemPath,
+  leavingPath,
   parseRoute,
   settleLanding,
   urlPath,
@@ -109,19 +112,27 @@ const IMAGE_NONE_FIT_NOTE = "None of these items fit this class, so there's noth
 
 const BENCH_UNREACHABLE = "Can't reach the bench. Is the API running?";
 
+// What the grid filters with until the matrix loads: same-region clashes only.
+const NO_MATRIX: ConflictMatrix = {};
+
 export default function App() {
   // The URL the page was opened at, read once. Later URL changes come from this tab
   // (the sync effect, `changeClass`) or from Back/Forward (`arrive`).
   const [route] = useState<Route>(() => parseRoute(location));
   const [view] = useState(() => initialView(route));
   // The server renders the opened URL's own title; read once, before any effect sets it.
-  const [openedTitle] = useState(() => document.title);
+  const [opened] = useState(() => ({ path: location.pathname, title: document.title }));
   const [cls, setCls] = useState(view.cls);
   const [query, setQuery] = useState(view.query);
   // The item, shared build or home page the URL still shows; null once the bench has
   // moved on and the URL is the plain `/<class>?q=` (rules in routes.ts).
   const [landing, setLanding] = useState<Landing | null>(view.landing);
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
+  // The class and search `cosmetics` answers. `status` can't say: it goes back to loading
+  // in an effect, one render after a class change or a cleared search.
+  const [listed, setListed] = useState<{ cls: string; query: string } | null>(null);
+  const [itemLoad, setItemLoad] = useState<ItemLoad | null>(null);
+  const itemToken = useRef(0);
   const [status, setStatus] = useState("Loading the backpack…");
   const [loadout, setLoadout] = useState<Cosmetic[]>(NO_LOADOUT);
   // Layout, not passive: the ref updates in the same commit as an edit, so a lookup that
@@ -136,21 +147,18 @@ export default function App() {
   useLayoutEffect(() => {
     clsRef.current = cls;
   }, [cls]);
-  // And for the item loader, which yields to a search typed while it was in flight.
-  const queryRef = useRef(query);
-  useLayoutEffect(() => {
-    queryRef.current = query;
-  }, [query]);
   const urlTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [sharedLoading, setSharedLoading] = useState(false);
   // The link a failed lookup was for, kept so its note can Retry: the URL may have moved
   // on since.
-  const [sharedFailed, setSharedFailed] = useState<{ build: SharedBuild; path: string } | null>(
-    null
-  );
+  const [sharedFailed, setSharedFailed] = useState<{
+    build: SharedBuild;
+    path: string | null;
+  } | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
-  const [matrix, setMatrix] = useState<ConflictMatrix>({});
+  const [matrix, setMatrix] = useState<ConflictMatrix | null>(null);
+  const [matrixFailed, setMatrixFailed] = useState(false);
   const [shareNote, setShareNote] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   // The bench before the last advisor Equip. Offered only while `applied` is still the
@@ -184,6 +192,7 @@ export default function App() {
   const steamId = signedInAs(signIn);
   const saved = useSavedLoadouts(steamId);
   const savedLocked = saved.busy || saved.status !== "ready";
+  const classbarRef = useRef<HTMLDivElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const loadToken = useRef(0);
 
@@ -293,12 +302,14 @@ export default function App() {
   }, []);
 
   // The conflict matrix is static, so fetch it at mount and on the bench Retry, and
-  // filter locally afterwards. An empty matrix still detects same-region clashes, so a
-  // failure degrades rather than breaks; a failed re-fetch keeps the matrix we have.
+  // filter locally afterwards. The grid falls back to same-region clashes, so there a
+  // failure degrades rather than breaks; the item page states the rule as fact, so it
+  // shows the failure instead. A failed re-fetch keeps the matrix we have.
   useEffect(() => {
+    setMatrixFailed(false);
     fetchConflictMatrix()
       .then(setMatrix)
-      .catch(() => {});
+      .catch(() => setMatrixFailed(true));
   }, [apiRetry]);
 
   // Open what the URL names, once: a shared build's lookup or an item's. The ref, not
@@ -327,6 +338,11 @@ export default function App() {
   // the history write waits, so typing a search makes one entry, not one per key.
   const held = settleLanding(landing, { cls, query, loadout });
   if (held !== landing) setLanding(held);
+  // For the item loader, which yields if the player has left the page meanwhile.
+  const landingRef = useRef(held);
+  useLayoutEffect(() => {
+    landingRef.current = held;
+  }, [held]);
   const target = urlPath(held, { cls, query, loadout });
   useEffect(() => {
     urlTimer.current = setTimeout(() => {
@@ -339,7 +355,7 @@ export default function App() {
   }, [target]);
 
   // The tab title follows the bench at once; only the URL write waits.
-  const title = documentTitle(held, cls, openedTitle);
+  const title = documentTitle(held, cls, opened);
   useEffect(() => {
     document.title = title;
   }, [title]);
@@ -353,6 +369,7 @@ export default function App() {
         .then((items) => {
           if (!active) return;
           setCosmetics(items);
+          setListed({ cls, query });
           setStatus(items.length ? "" : "No cosmetics match.");
         })
         .catch(() => active && setStatus(BENCH_UNREACHABLE));
@@ -401,7 +418,7 @@ export default function App() {
   }
 
   const entries = useMemo(
-    () => applyFilters(cosmetics, filters, loadout, matrix, owned),
+    () => applyFilters(cosmetics, filters, loadout, matrix ?? NO_MATRIX, owned),
     [cosmetics, filters, loadout, matrix, owned]
   );
 
@@ -441,6 +458,7 @@ export default function App() {
     const token = ++loadToken.current;
     const prev = { cls, loadout };
     const next = benchForSuggestion(prev, items, forCls);
+    leaveItemPage(next.cls, query);
     setCls(next.cls);
     setLoadout(next.loadout);
     setAdvisorUndo({ applied: next, prev });
@@ -451,6 +469,7 @@ export default function App() {
     if (!advisorUndo) return;
     const { prev } = advisorUndo;
     const token = ++loadToken.current;
+    leaveItemPage(prev.cls, query);
     setCls(prev.cls);
     setLoadout(prev.loadout);
     setAdvisorUndo(null);
@@ -460,16 +479,51 @@ export default function App() {
       void refreshShown(prev.loadout, token, "Couldn't refresh prices — showing the earlier copy.");
     }
   }
-  // The only path that adds a history entry, so Back means "previous class". The entry
-  // being left is settled first: a pending ?q= write is flushed, and an item or build
-  // URL becomes a plain bench, so Back never re-runs a lookup over the tray.
-  function changeClass(c: string) {
-    if (c === cls) return;
+  // The only path that adds a history entry: for a class change, and for opening or
+  // leaving an item page. The entry being left is settled first (see `leavingPath`), which
+  // also flushes a pending ?q= write.
+  function pushUrl(target: string) {
     clearTimeout(urlTimer.current);
-    writeUrl("replaceState", withPath(location, held?.kind === "home" ? "/" : benchPath(cls, query)));
-    writeUrl("pushState", withPath(location, benchPath(c, query)));
+    writeUrl("replaceState", withPath(location, leavingPath(held, cls, query)));
+    writeUrl("pushState", withPath(location, target));
+  }
+  function changeClass(c: string) {
+    if (c === cls) {
+      if (held?.kind === "item") showBench();
+      return;
+    }
+    pushUrl(benchPath(c, query));
     setCls(c);
     // Switching back later must not revive an Undo that would also revert the class.
+    setAdvisorUndo(null);
+  }
+  function showItem(item: Cosmetic) {
+    const path = itemPath(item);
+    pushUrl(path);
+    const c = itemClass(item, cls);
+    if (c !== cls) setAdvisorUndo(null);
+    setCls(c);
+    setQuery("");
+    setLanding({ kind: "item", defindex: item.defindex, path, cls: c, name: item.name });
+    loadItem(item.defindex, item);
+  }
+  function showBench() {
+    pushUrl(benchPath(cls, ""));
+    setLanding(null);
+    // The link just followed unmounts with the page, which would drop focus to the body.
+    // Not the search box: focusing that opens a phone's keyboard.
+    classbarRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }
+  // Called before a search or class change made from an item page: those replace the URL,
+  // which would make Back skip the page the player was reading.
+  function leaveItemPage(c: string, q: string) {
+    if (held?.kind === "item" && (c !== cls || q !== "")) pushUrl(benchPath(c, q));
+  }
+  // The item page's own class picker: the URL names no class, so no history entry.
+  function changeItemClass(c: string) {
+    if (held?.kind !== "item" || c === cls) return;
+    setCls(c);
+    setLanding({ ...held, cls: c });
     setAdvisorUndo(null);
   }
   const undoOffered = canUndoAdvisor(advisorUndo, { cls, loadout });
@@ -484,7 +538,8 @@ export default function App() {
   // Setters and refs only, like `loadShared`, since the effects that call it bind the
   // first render's copy.
   function arrive(to: Route, mount: boolean) {
-    const next = initialView(to);
+    itemToken.current++;
+    const next = initialView(to, mount ? undefined : clsRef.current);
     if (!mount) {
       setCls(next.cls);
       setQuery(next.query);
@@ -500,26 +555,34 @@ export default function App() {
       const decoded = decodeLoadout(to.payload);
       if (decoded) loadShared(decoded, buildPath(to.payload));
     } else if (to.kind === "item") {
-      // The view's values, not the refs: on Back/Forward those still hold the bench
-      // being left until the next commit.
-      openItem(to.defindex, next.cls, next.query);
+      loadItem(to.defindex, null);
     }
   }
 
-  // An item URL opens the bench on a class that can wear it, searched to its name,
-  // unless the player has already changed class or search. A failure keeps the URL, so
-  // a reload retries it; a 404 and being offline look the same here.
-  function openItem(defindex: number, startCls: string, startQuery: string) {
-    fetchCosmetic(defindex)
+  // The item page's lookup. `seed` is the copy the page can show meanwhile. Setters and
+  // refs only, as `arrive`. An item opened by URL is first held on the class in use; once
+  // known, it moves to a class that can wear it, unless the player has left the page.
+  function loadItem(defindex: number, seed: Cosmetic | null) {
+    const token = ++itemToken.current;
+    setItemLoad({ kind: "loading", defindex, item: seed });
+    fetchCosmeticDetail(defindex)
       .then((item) => {
-        if (clsRef.current !== startCls || queryRef.current !== startQuery) return;
-        const c = itemClass(item, startCls);
+        if (token !== itemToken.current) return;
+        if (!item) {
+          setItemLoad({ kind: "missing", defindex });
+          return;
+        }
+        setItemLoad({ kind: "ready", defindex, item });
+        const at = landingRef.current;
+        if (at?.kind !== "item" || at.defindex !== defindex || at.name !== null) return;
+        const c = itemClass(item, at.cls);
+        if (c !== at.cls) setAdvisorUndo(null);
         setCls(c);
-        setQuery(item.name);
-        setAdvisorUndo(null);
-        setLanding({ kind: "item", path: itemPath(item), cls: c, query: item.name });
+        setLanding({ ...at, path: itemPath(item), cls: c, name: item.name });
       })
-      .catch(() => pinNote("Couldn't open that item. It may no longer be in the catalog."));
+      .catch(() => {
+        if (token === itemToken.current) setItemLoad({ kind: "failed", defindex, item: seed });
+      });
   }
 
   // The shared link's lookup, at arrival and from its failure note's Retry. A result lands
@@ -527,10 +590,10 @@ export default function App() {
   // Setters and refs only (no `changeClass`, which reads `cls`), so the mount effect can
   // call it without depending on render state. It tracks its own loading flag rather
   // than `status`, which belongs to the cosmetics grid. The URL shows `path` until the
-  // bench moves off the build.
-  function loadShared(build: SharedBuild, path: string) {
+  // bench moves off the build; a null `path` leaves it on the plain bench.
+  function loadShared(build: SharedBuild, path: string | null) {
     const base = loadoutRef.current;
-    setLanding({ kind: "build", path, cls: build.cls, loadout: base });
+    setLanding(path === null ? null : { kind: "build", path, cls: build.cls, loadout: base });
     setCls(build.cls);
     // As `changeClass`: an Undo would also revert the class.
     setAdvisorUndo(null);
@@ -561,7 +624,10 @@ export default function App() {
     // A saved class can be anything (an imported file, or a row the API saved before it
     // validated classes); an unknown one would leak into the chat prefix, so keep the
     // current class.
-    if (CLASSES.includes(savedCls)) setCls(savedCls);
+    if (CLASSES.includes(savedCls)) {
+      leaveItemPage(savedCls, query);
+      setCls(savedCls);
+    }
     // Show the saved copy at once, then swap in the catalog's current prices and images.
     const shown = items.slice(0, MAX_EQUIPPED);
     setLoadout(shown);
@@ -678,6 +744,11 @@ export default function App() {
       .catch(() => flashNote("Couldn't read that file."));
   }
 
+  const page = held?.kind === "item" ? loadFor(itemLoad, held.defindex) : null;
+  const benchFailed = status === BENCH_UNREACHABLE || (matrixFailed && !matrix);
+  const benchReady =
+    status === "" && matrix !== null && listed?.cls === cls && listed.query === query;
+
   return (
     <div className="app">
       <header className="masthead">
@@ -717,7 +788,7 @@ export default function App() {
 
       <div className="bench">
         <section>
-          <div className="classbar">
+          <div className="classbar" ref={classbarRef}>
             {CLASSES.map((c) => (
               <button
                 key={c}
@@ -736,22 +807,46 @@ export default function App() {
               className="search"
               placeholder={`Search ${cls} cosmetics…`}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                leaveItemPage(cls, e.target.value);
+                setQuery(e.target.value);
+              }}
             />
           </div>
 
-          <FilterBar
-            state={filters}
-            onChange={setFilters}
-            ownedEnabled={canFilterOwned}
-            ownedDisabledReason={ownedDisabledReason(backpack)}
-            onReloadOwned={backpack.kind === "signed_out" ? undefined : reloadBackpack}
-            ownedBusy={backpackBusy(backpack)}
-            ownedFailed={backpackFailed(backpack)}
-            ownedRefreshFailed={backpackRefreshFailed(backpack)}
-          />
+          {!page && (
+            <FilterBar
+              state={filters}
+              onChange={setFilters}
+              ownedEnabled={canFilterOwned}
+              ownedDisabledReason={ownedDisabledReason(backpack)}
+              onReloadOwned={backpack.kind === "signed_out" ? undefined : reloadBackpack}
+              ownedBusy={backpackBusy(backpack)}
+              ownedFailed={backpackFailed(backpack)}
+              ownedRefreshFailed={backpackRefreshFailed(backpack)}
+            />
+          )}
 
-          {status === BENCH_UNREACHABLE ? (
+          {page ? (
+            <ItemPage
+              key={page.defindex}
+              load={page}
+              cls={cls}
+              loadout={loadout}
+              others={cosmetics}
+              othersStatus={benchFailed ? "failed" : benchReady ? "ready" : "loading"}
+              matrix={matrix}
+              equipped={equippedIds.has(page.defindex)}
+              onEquip={equip}
+              onOpen={showItem}
+              onClass={changeItemClass}
+              onBench={showBench}
+              onRetryItem={() =>
+                loadItem(page.defindex, page.kind === "failed" ? page.item : null)
+              }
+              onRetryBench={() => setApiRetry((n) => n + 1)}
+            />
+          ) : status === BENCH_UNREACHABLE ? (
             <p className="status error" role="alert">
               {status}{" "}
               <button type="button" onClick={() => setApiRetry((n) => n + 1)}>
@@ -807,15 +902,29 @@ export default function App() {
                     <span className={c.price ? "price" : "price none"}>
                       {c.price ? formatPrice(c.price) : "unpriced"}
                     </span>
-                    <a
-                      className="bptf"
-                      href={backpackUrl(c.name)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={`${c.name} on backpack.tf`}
-                    >
-                      bp.tf ↗
-                    </a>
+                    <span className="cell-links">
+                      <a
+                        className="bptf"
+                        href={itemPath(c)}
+                        aria-label={`${c.name} details`}
+                        onClick={(e) => {
+                          if (!isPlainClick(e)) return;
+                          e.preventDefault();
+                          showItem(c);
+                        }}
+                      >
+                        Details
+                      </a>
+                      <a
+                        className="bptf"
+                        href={backpackUrl(c.name)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`${c.name} on backpack.tf`}
+                      >
+                        bp.tf ↗
+                      </a>
+                    </span>
                   </div>
                 </div>
               ))}
@@ -909,7 +1018,20 @@ export default function App() {
             <p className="share-note" role="alert">
               Couldn't load the shared loadout.{" "}
               {loadout.length === 0 ? (
-                <button type="button" onClick={() => loadShared(sharedFailed.build, sharedFailed.path)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { build, path } = sharedFailed;
+                    // From an item page, land on the plain bench: a pushed build entry
+                    // would reload over the tray on a later Forward.
+                    if (held?.kind === "item") {
+                      pushUrl(benchPath(build.cls, ""));
+                      loadShared(build, null);
+                    } else {
+                      loadShared(build, path);
+                    }
+                  }}
+                >
                   Retry
                 </button>
               ) : (
@@ -1041,7 +1163,7 @@ export default function App() {
           Source on GitHub
         </a>
         <p>
-          Class icons from the{" "}
+          Class icons and item summaries from the{" "}
           <a href="https://wiki.teamfortress.com/" target="_blank" rel="noopener noreferrer">
             Official TF2 Wiki
           </a>

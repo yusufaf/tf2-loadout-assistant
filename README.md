@@ -18,6 +18,8 @@ advisor suggests loadouts from a described style ("look like a cop").
   (image, price, conflict badges), filters for class scope, sort order (including
   price), a refined-metal budget cap, paint, styles and Halloween restrictions, saved
   loadouts (in the browser, or on your Steam account once signed in) with share links,
+  a page per item (what it can't be worn with, a "Can I wear it with…" check, price and
+  when it last changed, styles, and the TF2 Wiki's summary),
   a Download image button for the tray (the same server-drawn PNG a shared link
   previews with),
   a budget-aware advisor chat panel, and a manual loadout.tf handoff link.

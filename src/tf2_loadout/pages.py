@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
 from tf2_loadout.catalog import ALL_CLASSES, CatalogService
+from tf2_loadout.conflicts import blocked_regions
 from tf2_loadout.models import Cosmetic, Price
 from tf2_loadout.pricing import PricingService
 from tf2_loadout.share_link import (
@@ -67,11 +68,15 @@ def class_title(cls: str) -> str:
 
 def item_title(name: str) -> str:
     """Pinned against itemTitle in frontend/src/routes.ts."""
-    return f"{name} — {SITE_NAME}"
+    return f"{name}: equip region and conflicts — {SITE_NAME}"
 
 
 def _wearers(c: Cosmetic) -> list[str]:
     return [cls for cls in ALL_CLASSES if cls in c.used_by_classes]
+
+
+def _or_list(words: Sequence[str]) -> str:
+    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
 
 
 def _classes_phrase(classes: Sequence[str]) -> str | None:
@@ -186,15 +191,17 @@ class SitePages:
         wearers = _wearers(c)
         phrase = _classes_phrase(wearers)
         for_whom = f" for {phrase}" if phrase else ""
+        blocked = sorted(blocked_regions(c.equip_regions, self.catalog.conflict_matrix))
         description = (
             f"{c.name}: a TF2 cosmetic{for_whom}. "
-            f"Equip regions: {', '.join(sorted(c.equip_regions))}."
+            f"Equip regions: {', '.join(sorted(c.equip_regions))}. "
+            f"Can't be worn with other {_or_list(blocked)} cosmetics."
         )
         if c.paintable:
             description += " Paintable."
         if (price := self.pricing.get(c.defindex)) is not None:
             description += f" Price estimate: {format_price(price)} on backpack.tf."
-        description += " Try it on and check it for equip conflicts."
+        description += " Try it on and check it against your loadout."
         url = f"{self.origin}{item_path(c)}"
         image, alt = self._image(), None
         if self.draws_images and (cls := item_class(c)) is not None:
@@ -210,6 +217,9 @@ class SitePages:
         }
         if icon := c.image_url_large or c.image_url:
             ld["image"] = icon
+        extra = f"<p>{_e(c.description)}</p>" if c.description else ""
+        if wearers:
+            extra += _class_nav(wearers)
         return Page(
             url=url,
             image=image,
@@ -217,7 +227,7 @@ class SitePages:
             description=description,
             image_alt=alt,
             json_ld=(ld,),
-            body=_block(c.name, description, _class_nav(wearers) if wearers else ""),
+            body=_block(c.name, description, extra),
         )
 
     def _build(self, payload: str) -> Page:

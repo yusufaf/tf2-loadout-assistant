@@ -10,7 +10,8 @@
  * each other the way conflicts.ts mirrors conflicts.py.
  *
  * Item, build and home URLs are landings: the URL keeps showing one only while the
- * bench still holds what it set up, then gives way to the plain bench URL.
+ * bench still holds what it set up, then gives way to the plain bench URL. An item
+ * landing is also what puts the item page in the grid's place.
  */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
@@ -35,7 +36,8 @@ export type Route =
 
 export type Landing =
   | { kind: "home" }
-  | { kind: "item"; path: string; cls: string; query: string }
+  /** `name` is null until the item's lookup resolves. */
+  | { kind: "item"; defindex: number; path: string; cls: string; name: string | null }
   | { kind: "build"; path: string; cls: string; loadout: readonly Cosmetic[] };
 
 export const HOME: Landing = { kind: "home" };
@@ -113,7 +115,7 @@ export function landingHolds(landing: Landing, bench: UrlBench): boolean {
     case "home":
       return bench.cls === DEFAULT_CLASS && bench.query === "";
     case "item":
-      return bench.cls === landing.cls && bench.query === landing.query;
+      return bench.cls === landing.cls && bench.query === "";
     case "build":
       // Identity, as canUndoAdvisor: any edit makes a new array, even one that leaves
       // the same items.
@@ -129,6 +131,20 @@ export function settleLanding(landing: Landing | null, bench: UrlBench): Landing
 export function urlPath(landing: Landing | null, bench: UrlBench): string {
   if (!landing) return benchPath(bench.cls, bench.query);
   return landing.kind === "home" ? "/" : landing.path;
+}
+
+/** What the history entry being left should say, so Back is safe. Back to an item re-runs
+ * only its lookup; Back to a build would load it over the tray, so a build becomes a
+ * plain bench. */
+export function leavingPath(held: Landing | null, cls: string, query: string): string {
+  switch (held?.kind) {
+    case "home":
+      return "/";
+    case "item":
+      return held.path;
+    default:
+      return benchPath(cls, query);
+  }
 }
 
 /** `target`'s path and q, keeping the current URL's other params (?auth= waiting for its
@@ -155,30 +171,36 @@ export function classTitle(cls: string): string {
 
 /** Pinned against item_title in src/tf2_loadout/pages.py. */
 export function itemTitle(name: string): string {
-  return `${name} — ${SITE_TITLE}`;
+  return `${name}: equip region and conflicts — ${SITE_TITLE}`;
 }
 
-/** The tab title for the bench. `opened` is the title the page loaded with: the
- * server's, for the URL it opened at.
+/** The tab title for the bench. `opened` is the path the page loaded at and the title the
+ * server gave it.
  *
- * Chosen by landing kind, never by identity: `openItem` and `loadShared` replace the
- * landing object once their lookup resolves, and Back to `/` sets `HOME` again. Only
- * the opened URL (or Back/Forward to it, or a Retry of its lookup) can be an item or
- * build landing, since `changeClass` rewrites the entry it leaves, so `opened` always
- * describes those. */
-export function documentTitle(held: Landing | null, cls: string, opened: string): string {
+ * Chosen by landing kind, never by identity: `loadItem` and `loadShared` replace the
+ * landing object once their lookup resolves, and Back to `/` sets `HOME` again. Only the
+ * opened URL (or Back/Forward to it, or a Retry of its lookup) can be a build landing,
+ * since `leavingPath` rewrites a build's entry, so `opened` always describes those. An
+ * item can also be opened from the bench, so its path has to match. */
+export function documentTitle(
+  held: Landing | null,
+  cls: string,
+  opened: { path: string; title: string }
+): string {
   if (held === null) return classTitle(cls);
   switch (held.kind) {
     case "home":
       return SITE_TITLE;
     case "item":
-      return held.query ? itemTitle(held.query) : opened;
+      if (held.name !== null) return itemTitle(held.name);
+      return held.path === opened.path ? opened.title : SITE_TITLE;
     case "build":
-      return opened;
+      return opened.title;
   }
 }
 
-export function initialView(route: Route): InitialView {
+/** `current` is the class in use, which an item keeps until its lookup says it can't. */
+export function initialView(route: Route, current: string = DEFAULT_CLASS): InitialView {
   const home: InitialView = { cls: DEFAULT_CLASS, query: "", landing: HOME, badBuild: false };
   switch (route.kind) {
     case "home":
@@ -186,10 +208,16 @@ export function initialView(route: Route): InitialView {
     case "class":
       return { cls: route.cls, query: route.q, landing: null, badBuild: false };
     case "item":
-      // Held on the untouched bench so the URL stays put while the item loads.
       return {
         ...home,
-        landing: { kind: "item", path: route.path, cls: DEFAULT_CLASS, query: "" },
+        cls: current,
+        landing: {
+          kind: "item",
+          defindex: route.defindex,
+          path: route.path,
+          cls: current,
+          name: null,
+        },
       };
     case "build": {
       const decoded = decodeLoadout(route.payload);

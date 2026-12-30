@@ -10,7 +10,7 @@ import time
 import pytest
 from tf2_wiki_mcp.client import WikiError
 
-from tf2_loadout.lore import MISS_TTL_SECONDS, LoreService, ItemLore
+from tf2_loadout.lore import MISS_TTL_SECONDS, ItemLore, LoreService, LoreUnavailable
 
 
 class RaisingClient:
@@ -159,6 +159,52 @@ async def test_a_wiki_failure_is_not_cached(tmp_path, exc):
 
     assert client.calls == 2  # an outage must not be pinned for a day
     assert _lore_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeError("boom"),
+        WikiError("maxlag: Waiting for a database server"),
+        WikiError("MediaWiki API repeatedly asked us to back off"),
+    ],
+)
+async def test_lookup_raises_when_the_wiki_fails(exc):
+    with pytest.raises(LoreUnavailable):
+        await LoreService(RaisingClient(exc)).lookup("Team Captain")
+
+
+async def test_lookup_returns_none_for_a_miss():
+    assert await LoreService(StubClient(MISSING)).lookup("Nope") is None
+    missing_page = RaisingClient(WikiError("missingtitle: The page doesn't exist."))
+    assert await LoreService(missing_page).lookup("Nope") is None
+
+
+@pytest.mark.parametrize("template", ["{{cl|Heavy}}", "{{cl|Heavy|x=y}}", "{{Cl | Heavy }}"])
+async def test_class_link_templates_keep_the_class_name(template):
+    page = {
+        "parse": {
+            "title": "Hat",
+            "wikitext": (
+                "{{Item infobox\n| used-by = {{cl|Spy}}\n}}\n"
+                "'''Hat''' is a [[Cosmetic items|cosmetic item]] for the "
+                f"{template}. It gives the wearer a hat."
+            ),
+        }
+    }
+    result = await LoreService(StubClient(page)).lookup("Hat")
+    assert result.summary == "Hat is a cosmetic item for the Heavy. It gives the wearer a hat."
+
+
+async def test_a_stripped_template_leaves_no_empty_brackets():
+    page = {
+        "parse": {
+            "title": "Hat",
+            "wikitext": "'''Hat''' ({{Lang icon|en}} {{x}}) is an unlockable cosmetic item for all classes.",
+        }
+    }
+    result = await LoreService(StubClient(page)).lookup("Hat")
+    assert result.summary == "Hat is an unlockable cosmetic item for all classes."
 
 
 class _PerPageClient:

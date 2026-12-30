@@ -149,6 +149,7 @@ def merge_catalog(
                 holiday_restriction=item_attrs.holiday_restriction,
                 styles=_styles(raw),
                 image_url_large=_https(raw.get("image_url_large")),
+                description=raw.get("item_description") or None,
             )
         )
     return cosmetics

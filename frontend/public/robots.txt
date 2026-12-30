@@ -2,6 +2,7 @@ User-agent: *
 Disallow: /auth
 Disallow: /chat
 Disallow: /healthz
+Disallow: /lore/
 Disallow: /me/
 
 Sitemap: https://tf2.yusufaf.dev/sitemap.xml

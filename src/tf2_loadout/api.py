@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote_from_bytes, urlsplit
 
+import anyio
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -64,7 +65,7 @@ from tf2_loadout.loadouts import (
     LoadoutStoreError,
     SavedLoadout,
 )
-from tf2_loadout.lore import LoreService
+from tf2_loadout.lore import LoreService, LoreUnavailable
 from tf2_loadout.models import Cosmetic
 from tf2_loadout.pages import SitePages
 from tf2_loadout.pricing import PricingService
@@ -260,6 +261,10 @@ class CosmeticOut(BaseModel):
     styles: list[str]
 
 
+class CosmeticDetailOut(CosmeticOut):
+    description: str | None
+
+
 class ConflictOut(BaseModel):
     a: int
     b: int
@@ -269,6 +274,10 @@ class ConflictOut(BaseModel):
 class ConflictRequest(BaseModel):
     defindexes: list[int] = Field(max_length=MAX_EQUIPPED)
 
+
+# Under the frontend's own 10 s bound. WikiClient's timeout and retries can add up to more
+# than a minute, and a waiting lookup holds one of Fly's 25 request slots.
+LORE_TIMEOUT_SECONDS = 8.0
 
 # A player's saved-loadout list is unbounded, so the frontend splits a hydration lookup
 # into chunks of this size (frontend/src/api.ts mirrors the number).
@@ -651,11 +660,13 @@ def create_app(
         }
 
     @app.get("/cosmetics/{defindex}")
-    def get_cosmetic(defindex: int) -> CosmeticOut:
+    def get_cosmetic(defindex: int) -> CosmeticDetailOut:
         cosmetic = catalog.get(defindex)
         if cosmetic is None:
             raise HTTPException(status_code=404, detail="cosmetic not found")
-        return to_out(cosmetic)
+        return CosmeticDetailOut(
+            **to_out(cosmetic).model_dump(), description=cosmetic.description
+        )
 
     @app.post("/cosmetics/lookup")
     def lookup_cosmetics(req: CosmeticLookupRequest) -> dict:
@@ -726,7 +737,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="cosmetic not found")
         if lore is None:
             raise HTTPException(status_code=503, detail="lore service unavailable")
-        item_lore = await lore.get_lore(cosmetic.name)
+        try:
+            with anyio.fail_after(LORE_TIMEOUT_SECONDS):
+                item_lore = await lore.lookup(cosmetic.name)
+        except (LoreUnavailable, TimeoutError):
+            raise HTTPException(status_code=502, detail="wiki unavailable")
         if item_lore is None:
             raise HTTPException(status_code=404, detail="no lore found")
         return {
