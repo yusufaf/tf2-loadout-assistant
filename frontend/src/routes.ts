@@ -155,7 +155,7 @@ export function classTitle(cls: string): string {
 
 /** Pinned against item_title in src/tf2_loadout/pages.py. */
 export function itemTitle(name: string): string {
-  return `${name} — ${SITE_TITLE}`;
+  return `${name}: equip region and conflicts — ${SITE_TITLE}`;
 }
 
 /** The tab title for the bench. `opened` is the title the page loaded with: the

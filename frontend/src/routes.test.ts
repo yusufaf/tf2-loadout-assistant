@@ -262,7 +262,7 @@ describe("documentTitle", () => {
   // Pinned against class_title / item_title in src/tf2_loadout/pages.py.
   it("spells the class and item titles the server renders", () => {
     expect(classTitle("Spy")).toBe("Spy cosmetics — TF2 Loadout Assistant");
-    expect(itemTitle("Spy Fedora")).toBe("Spy Fedora — TF2 Loadout Assistant");
+    expect(itemTitle("Spy Fedora")).toBe("Spy Fedora: equip region and conflicts — TF2 Loadout Assistant");
   });
 
   it("names the class on a plain bench", () => {
@@ -280,10 +280,10 @@ describe("documentTitle", () => {
 
   it("names a resolved item, whichever landing object carries it", () => {
     expect(documentTitle(item("Spy Fedora"), "Spy", opened)).toBe(
-      "Spy Fedora — TF2 Loadout Assistant",
+      "Spy Fedora: equip region and conflicts — TF2 Loadout Assistant",
     );
     expect(documentTitle(item("Spy Fedora"), "Spy", opened)).toBe(
-      "Spy Fedora — TF2 Loadout Assistant",
+      "Spy Fedora: equip region and conflicts — TF2 Loadout Assistant",
     );
   });
 

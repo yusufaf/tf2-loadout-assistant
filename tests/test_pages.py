@@ -115,9 +115,10 @@ def test_item_page(client):
     assert r.status_code == 200
     scan, meta = scan_page(r.text), _meta(r.text)
     assert scan.canonical == meta["og:url"] == f"{BASE}/item/1-spy-fedora"
-    assert scan.title == f"Spy Fedora — {SITE}"
+    assert scan.title == f"Spy Fedora: equip region and conflicts — {SITE}"
     assert "for Spy" in meta["description"]
     assert "Equip regions: hat." in meta["description"]
+    assert "Can't be worn with other hat cosmetics." in meta["description"]
     assert "2.5 ref" in meta["description"]
     assert meta["og:image"] == meta["twitter:image"] == f"{BASE}/og/b/1/spy/1.png"
     assert meta["og:image:alt"] == "Spy Fedora, a TF2 cosmetic for Spy"
@@ -151,7 +152,7 @@ def test_an_item_no_class_can_wear(client):
 
     assert r.status_code == 200
     scan, meta = scan_page(r.text), _meta(r.text)
-    assert scan.title == f"Nobody Hat — {SITE}"
+    assert scan.title == f"Nobody Hat: equip region and conflicts — {SITE}"
     assert meta["og:image"] == f"{BASE}/og-image.png"
     assert meta["og:image:alt"] == GENERIC["og:image:alt"]
     assert meta["description"].startswith("Nobody Hat: a TF2 cosmetic. Equip regions: hat.")
@@ -241,10 +242,40 @@ def test_item_name_is_escaped_everywhere(dist):
 
     assert "<b>" not in r.text
     scan, meta = scan_page(r.text), _meta(r.text)
-    assert scan.title == f"{name} — {SITE}"
-    assert meta["og:title"] == f"{name} — {SITE}"
+    assert scan.title == f"{name}: equip region and conflicts — {SITE}"
+    assert meta["og:title"] == f"{name}: equip region and conflicts — {SITE}"
     assert _ld(r.text)[0]["name"] == name
     assert name in scan.root_text
+
+
+def test_item_page_names_every_region_it_blocks(dist):
+    catalog = CatalogService(
+        [Cosmetic(1, "Full Mask", frozenset({"whole_head"}), ("Spy",))],
+        {
+            "whole_head": frozenset({"hat", "face", "glasses"}),
+            "hat": frozenset({"whole_head"}),
+        },
+    )
+    app = create_app(catalog, PricingService({}), frontend_dist=dist, public_base_url=BASE)
+
+    r = TestClient(app).get("/item/1")
+
+    sentence = "Can't be worn with other face, glasses, hat or whole_head cosmetics."
+    assert sentence in _meta(r.text)["description"]
+    assert sentence in scan_page(r.text).root_text
+
+
+def test_item_page_quotes_valves_description_in_the_block_only(dist):
+    text = "Smells of </div><script>alert(1)</script> victory."
+    item = Cosmetic(1, "Hat", frozenset({"hat"}), ("Spy",), description=text)
+
+    r = _client(dist, [item]).get("/item/1")
+
+    assert "<script>alert" not in r.text
+    scan = scan_page(r.text)
+    assert text in scan.root_text
+    assert "Smells of" not in _meta(r.text)["description"]
+    assert "Smells of" not in _ld(r.text)[0]["description"]
 
 
 # Pinned against the same cases in frontend/src/api.test.ts.
