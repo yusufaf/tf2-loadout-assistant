@@ -55,8 +55,14 @@ describe("pairings", () => {
 
 describe("emptyPairsNote", () => {
   it("claims no clashes only when nothing was typed", () => {
-    expect(emptyPairsNote(" ", "Spy")).toBe("Nothing else the Spy can wear clashes with it.");
-    expect(emptyPairsNote("zzz", "Spy")).toBe("No Spy cosmetic matches that name.");
+    expect(emptyPairsNote(" ", "Spy", "Fedora")).toBe("Nothing else the Spy can wear clashes with it.");
+    expect(emptyPairsNote("zzz", "Spy", "Fedora")).toBe("No Spy cosmetic matches that name.");
+  });
+
+  it("says so when the only match is the item itself", () => {
+    expect(emptyPairsNote(" fedora", "Spy", "Fedora")).toBe(
+      "That's this item. No other Spy cosmetic matches that name."
+    );
   });
 });
 

@@ -50,9 +50,11 @@ export function pairings(
     );
 }
 
-export function emptyPairsNote(text: string, cls: string): string {
-  return text.trim() === ""
-    ? `Nothing else the ${cls} can wear clashes with it.`
+export function emptyPairsNote(text: string, cls: string, itemName: string): string {
+  const needle = text.trim().toLowerCase();
+  if (needle === "") return `Nothing else the ${cls} can wear clashes with it.`;
+  return itemName.toLowerCase().includes(needle)
+    ? `That's this item. No other ${cls} cosmetic matches that name.`
     : `No ${cls} cosmetic matches that name.`;
 }
 

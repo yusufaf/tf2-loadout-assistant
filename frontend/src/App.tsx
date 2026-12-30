@@ -191,6 +191,7 @@ export default function App() {
   const steamId = signedInAs(signIn);
   const saved = useSavedLoadouts(steamId);
   const savedLocked = saved.busy || saved.status !== "ready";
+  const classbarRef = useRef<HTMLDivElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const loadToken = useRef(0);
 
@@ -508,6 +509,9 @@ export default function App() {
   function showBench() {
     pushUrl(benchPath(cls, ""));
     setLanding(null);
+    // The link just followed unmounts with the page, which would drop focus to the body.
+    // Not the search box: focusing that opens a phone's keyboard.
+    classbarRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
   }
   // Called before a search or class change made from an item page: those replace the URL,
   // which would make Back skip the page the player was reading.
@@ -783,7 +787,7 @@ export default function App() {
 
       <div className="bench">
         <section>
-          <div className="classbar">
+          <div className="classbar" ref={classbarRef}>
             {CLASSES.map((c) => (
               <button
                 key={c}
@@ -1013,7 +1017,14 @@ export default function App() {
             <p className="share-note" role="alert">
               Couldn't load the shared loadout.{" "}
               {loadout.length === 0 ? (
-                <button type="button" onClick={() => loadShared(sharedFailed.build, sharedFailed.path)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Not in `loadShared`, which the mount effect also calls.
+                    if (held?.kind === "item") pushUrl(sharedFailed.path);
+                    loadShared(sharedFailed.build, sharedFailed.path);
+                  }}
+                >
                   Retry
                 </button>
               ) : (

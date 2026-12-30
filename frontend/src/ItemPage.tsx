@@ -56,7 +56,7 @@ function WikiSummary({ defindex }: { defindex: number }) {
   if (state.kind === "failed") {
     return (
       <p className="status error" role="alert">
-        Couldn't reach the TF2 Wiki.{" "}
+        Couldn't load the wiki's summary.{" "}
         <button type="button" onClick={() => setRetry((n) => n + 1)}>
           Retry
         </button>
@@ -185,7 +185,7 @@ function WearWith({
           )}
           {rows.length === 0 ? (
             <p className="status" role="status">
-              {emptyPairsNote(text, cls)}
+              {emptyPairsNote(text, cls, item.name)}
             </p>
           ) : (
             <ul className="pair-list">
