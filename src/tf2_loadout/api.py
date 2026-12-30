@@ -1004,7 +1004,9 @@ def create_app(
     # Per-route titles, descriptions and canonical URLs need an origin, and the origin
     # comes only from PUBLIC_BASE_URL: without it pages are served as built.
     pages = (
-        SitePages(catalog, pricing, canonical_origin, draws_images=images is not None)
+        SitePages(
+            catalog, pricing, regions, canonical_origin, draws_images=images is not None
+        )
         if canonical_origin
         else None
     )
@@ -1033,6 +1035,7 @@ def create_app(
             SpaFiles(
                 frontend_dist,
                 known_item=lambda d: catalog.get(d) is not None,
+                known_region=regions.__contains__,
                 page=pages.page if pages else None,
             ),
             name="frontend",

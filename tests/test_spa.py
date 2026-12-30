@@ -165,6 +165,10 @@ def _known(defindex: int) -> bool:
     return defindex == 1
 
 
+def _known_region(slug: str) -> bool:
+    return slug in {"hat", "whole-head"}
+
+
 @pytest.mark.parametrize(
     ("path", "status"),
     [
@@ -181,6 +185,16 @@ def _known(defindex: int) -> bool:
         ("/item/abc", None),
         ("/item/1/x", None),
         ("/item/1\u0662", None),
+        ("/regions", 200),
+        ("/regions/", None),
+        ("/region/hat", 200),
+        ("/region/whole-head", 200),
+        ("/region/nope", 404),
+        ("/region/Hat", None),
+        ("/region/whole_head", None),
+        ("/region/-hat", None),
+        ("/region/", None),
+        ("/region/hat/x", None),
         ("/b/eyJ", 200),
         ("/b/a/b", 200),
         ("/b/1/spy/55.p5027.e45-223", 200),
@@ -191,7 +205,7 @@ def _known(defindex: int) -> bool:
     ],
 )
 def test_spa_status(path, status):
-    assert spa_status(path, _known) == status
+    assert spa_status(path, _known, _known_region) == status
 
 
 @pytest.mark.parametrize(

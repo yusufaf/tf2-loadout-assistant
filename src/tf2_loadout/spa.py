@@ -52,6 +52,9 @@ HOME_PATHS: frozenset[str] = frozenset({"/", "/index.html"})
 # Digits spelled [0-9], never \d: Python's str \d matches any Unicode decimal digit, the
 # ASGI path arrives percent-decoded, and int("1٢") == 12. routes.ts uses the same literal.
 ITEM_PATH = re.compile(r"/item/([1-9][0-9]{0,9})(?:-[^/]*)?")
+REGIONS_PATH = "/regions"
+# One spelling per region, as region_slug writes it: lowercase, hyphens for underscores.
+REGION_PATH = re.compile(r"/region/([a-z0-9]+(?:-[a-z0-9]+)*)")
 # shareLink.ts owns the share-link grammar, which contains "/" and ".". The route is any
 # non-empty payload; share_link.py reads it to title the page and name its image.
 BUILD_PREFIX = "/b/"
@@ -75,14 +78,22 @@ def item_path(c: Cosmetic) -> str:
     return f"/item/{item_slug(c.defindex, c.name)}"
 
 
-def spa_status(path: str, known_item: Callable[[int], bool]) -> int | None:
+def region_path(slug: str) -> str:
+    return f"/region/{slug}"
+
+
+def spa_status(
+    path: str, known_item: Callable[[int], bool], known_region: Callable[[str], bool]
+) -> int | None:
     """The status to serve ``index.html`` with for ``path``, or None if it isn't a route.
 
-    An item route whose defindex isn't in the catalog still gets the page (it renders
-    its own note) but with a 404, so crawlers don't index a dead item.
+    An item or region route the catalog doesn't have still gets the page (it renders
+    its own note) but with a 404, so crawlers don't index a dead one.
     """
-    if path == "/" or path in CLASS_PATHS:
+    if path in ("/", REGIONS_PATH) or path in CLASS_PATHS:
         return 200
+    if m := REGION_PATH.fullmatch(path):
+        return 200 if known_region(m[1]) else 404
     if m := ITEM_PATH.fullmatch(path):
         return 200 if known_item(int(m[1])) else 404
     if path.startswith(BUILD_PREFIX) and len(path) > len(BUILD_PREFIX):
@@ -183,10 +194,12 @@ class SpaFiles(StaticFiles):
         self,
         directory: Path,
         known_item: Callable[[int], bool],
+        known_region: Callable[[str], bool],
         page: Callable[[str], Page | None] | None = None,
     ) -> None:
         super().__init__(directory=directory, html=True)
         self.known_item = known_item
+        self.known_region = known_region
         # What to render index.html with for a route path, or None for the page as
         # built (served byte for byte, with the file's own ETag).
         self.page = page
@@ -205,7 +218,7 @@ class SpaFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except HTTPException as exc:
-            status = spa_status(scope["path"], self.known_item)
+            status = spa_status(scope["path"], self.known_item, self.known_region)
             if exc.status_code != 404 or status is None:
                 raise
             index = await self._index()

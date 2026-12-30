@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tf2_loadout.catalog import ALL_CLASSES, CatalogService
@@ -13,6 +15,9 @@ from tf2_loadout.regions import (
     region_summary,
     regions_summary,
 )
+from tf2_loadout.spa import REGION_PATH, region_path
+
+CACHE = Path(__file__).parent.parent / ".cache"
 
 EXPLAINER = (
     "An equip region is the part of a character that a TF2 cosmetic takes up, such as the "
@@ -134,3 +139,14 @@ def test_regions_summary_without_cross_region_clashes():
     regions = build_regions(CatalogService([_item(1, "Hat", {"hat"})]))
 
     assert regions_summary(regions) == EXPLAINER
+
+
+@pytest.mark.skipif(not (CACHE / "equip.json").exists(), reason="no local catalog cache")
+def test_every_real_region_has_its_own_url():
+    catalog = CatalogService.from_cache(CACHE)
+    regions = build_regions(catalog)
+
+    names = {r for c in catalog.all() if c.used_by_classes for r in c.equip_regions}
+    assert len(regions) == len(names)  # no two names share a slug
+    for slug in regions:
+        assert REGION_PATH.fullmatch(region_path(slug)), slug
