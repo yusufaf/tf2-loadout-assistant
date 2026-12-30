@@ -8,6 +8,9 @@ export interface Price {
   /** Normalized to refined metal for sort/budget comparisons; null when the currency
    * (hat, usd) has no ref equivalent. */
   ref_value: number | null;
+  /** When backpack.tf last changed this price, unix seconds. Loadouts saved in the
+   * browser don't carry it. */
+  last_update?: number | null;
 }
 
 export interface Cosmetic {
@@ -21,6 +24,11 @@ export interface Cosmetic {
   paintable: boolean;
   holiday_restriction: string | null;
   styles: string[];
+}
+
+/** `GET /cosmetics/{defindex}` only: lists leave the description out. */
+export interface CosmeticDetail extends Cosmetic {
+  description: string | null;
 }
 
 export interface Conflict {
@@ -54,9 +62,14 @@ export async function fetchCosmetics(usedBy: string, q: string): Promise<Cosmeti
   return (await res.json()).items;
 }
 
-/** The cross-region conflict matrix. Static, so fetch it once and keep it. */
+const CONFLICT_MATRIX_TIMEOUT_MS = 10_000;
+
+/** The cross-region conflict matrix. Static, so fetch it once and keep it. Throws on a
+ * network error, a non-2xx or no answer within `CONFLICT_MATRIX_TIMEOUT_MS`. */
 export async function fetchConflictMatrix(): Promise<ConflictMatrix> {
-  const res = await fetch("/equip-conflicts");
+  const res = await fetch("/equip-conflicts", {
+    signal: AbortSignal.timeout(CONFLICT_MATRIX_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`equip-conflicts ${res.status}`);
   return (await res.json()).matrix;
 }
@@ -73,6 +86,35 @@ export async function fetchCosmetic(defindex: number): Promise<Cosmetic> {
     signal: AbortSignal.timeout(COSMETIC_ITEM_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`cosmetic ${res.status}`);
+  return res.json();
+}
+
+/** The item page's read. Null only when the catalog doesn't have the item (404); any
+ * other failure throws, so an outage never reads as "no such item". */
+export async function fetchCosmeticDetail(defindex: number): Promise<CosmeticDetail | null> {
+  const res = await fetch(`/cosmetics/${defindex}`, {
+    signal: AbortSignal.timeout(COSMETIC_ITEM_TIMEOUT_MS),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`cosmetic ${res.status}`);
+  return res.json();
+}
+
+export interface Lore {
+  /** The wiki page's title, after redirects. */
+  title: string | null;
+  summary: string;
+}
+
+const LORE_TIMEOUT_MS = 10_000;
+
+/** The TF2 Wiki's summary of an item, or null when the wiki has none (404). Throws when
+ * that isn't known: a network error, a wiki outage (502), a rate limit, or no answer
+ * within `LORE_TIMEOUT_MS`, which sits above the server's own 8 s bound. */
+export async function fetchLore(defindex: number): Promise<Lore | null> {
+  const res = await fetch(`/lore/${defindex}`, { signal: AbortSignal.timeout(LORE_TIMEOUT_MS) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`lore ${res.status}`);
   return res.json();
 }
 
@@ -521,4 +563,8 @@ export function formatLoadoutTotal(items: Cosmetic[]): string {
 // backpack.tf overview page — quality-agnostic, keyed on item name.
 export function backpackUrl(name: string): string {
   return `https://backpack.tf/overview/${encodeURIComponent(name)}`;
+}
+
+export function wikiUrl(title: string): string {
+  return `https://wiki.teamfortress.com/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 }

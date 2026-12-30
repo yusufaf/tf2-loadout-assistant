@@ -3,11 +3,14 @@ import {
   ChatHistoryRejectedError,
   createLoadout,
   deleteLoadout,
+  fetchConflictMatrix,
   fetchCosmetic,
+  fetchCosmeticDetail,
   fetchCosmetics,
   fetchInventory,
   fetchLoadoutImage,
   fetchLoadouts,
+  fetchLore,
   fetchMe,
   formatLoadoutTotal,
   formatPrice,
@@ -17,6 +20,7 @@ import {
   signOut,
   streamChat,
   updateLoadout,
+  wikiUrl,
   type ChatStreamEvent,
   type Cosmetic,
   type Price,
@@ -242,6 +246,67 @@ describe("fetchCosmetic", () => {
   it("rejects on a non-2xx, so the advisor drops that chip", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
     await expect(fetchCosmetic(30065)).rejects.toThrow("cosmetic 404");
+  });
+});
+
+describe("fetchCosmeticDetail", () => {
+  it("returns the item, asking with a timeout signal", async () => {
+    const item = { defindex: 5, description: "Smells of victory." };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(item));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await expect(fetchCosmeticDetail(5)).resolves.toEqual(item);
+    expect(fetchMock).toHaveBeenCalledWith("/cosmetics/5", { signal: expect.any(AbortSignal) });
+    expect(timeout).toHaveBeenCalledWith(10_000);
+  });
+
+  it("is null only for an item the catalog doesn't have", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    await expect(fetchCosmeticDetail(5)).resolves.toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 502 })));
+    await expect(fetchCosmeticDetail(5)).rejects.toThrow("cosmetic 502");
+  });
+});
+
+describe("fetchLore", () => {
+  it("returns the summary, asking with a timeout signal", async () => {
+    const lore = { defindex: 5, title: "Hat", summary: "A hat." };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(lore));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await expect(fetchLore(5)).resolves.toEqual(lore);
+    expect(fetchMock).toHaveBeenCalledWith("/lore/5", { signal: expect.any(AbortSignal) });
+    expect(timeout).toHaveBeenCalledWith(10_000);
+  });
+
+  it("is null when the wiki has no summary", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    await expect(fetchLore(5)).resolves.toBeNull();
+  });
+
+  it.each([429, 502, 503])("throws on a %i, never reading it as no summary", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
+    await expect(fetchLore(5)).rejects.toThrow(`lore ${status}`);
+  });
+});
+
+describe("fetchConflictMatrix", () => {
+  it("returns the matrix, asking with a timeout signal", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ matrix: { hat: ["face"] } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await expect(fetchConflictMatrix()).resolves.toEqual({ hat: ["face"] });
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(fetchMock.mock.calls[0][1]).toEqual({ signal: expect.any(AbortSignal) });
+  });
+});
+
+describe("wikiUrl", () => {
+  it("spells spaces as underscores and escapes the rest", () => {
+    expect(wikiUrl("Team Captain")).toBe("https://wiki.teamfortress.com/wiki/Team_Captain");
+    expect(wikiUrl("What's Up?/#1")).toBe(
+      "https://wiki.teamfortress.com/wiki/What's_Up%3F%2F%231"
+    );
   });
 });
 
