@@ -151,9 +151,10 @@ export default function App() {
   const [sharedLoading, setSharedLoading] = useState(false);
   // The link a failed lookup was for, kept so its note can Retry: the URL may have moved
   // on since.
-  const [sharedFailed, setSharedFailed] = useState<{ build: SharedBuild; path: string } | null>(
-    null
-  );
+  const [sharedFailed, setSharedFailed] = useState<{
+    build: SharedBuild;
+    path: string | null;
+  } | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [matrix, setMatrix] = useState<ConflictMatrix | null>(null);
@@ -589,10 +590,10 @@ export default function App() {
   // Setters and refs only (no `changeClass`, which reads `cls`), so the mount effect can
   // call it without depending on render state. It tracks its own loading flag rather
   // than `status`, which belongs to the cosmetics grid. The URL shows `path` until the
-  // bench moves off the build.
-  function loadShared(build: SharedBuild, path: string) {
+  // bench moves off the build; a null `path` leaves it on the plain bench.
+  function loadShared(build: SharedBuild, path: string | null) {
     const base = loadoutRef.current;
-    setLanding({ kind: "build", path, cls: build.cls, loadout: base });
+    setLanding(path === null ? null : { kind: "build", path, cls: build.cls, loadout: base });
     setCls(build.cls);
     // As `changeClass`: an Undo would also revert the class.
     setAdvisorUndo(null);
@@ -1020,9 +1021,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    // Not in `loadShared`, which the mount effect also calls.
-                    if (held?.kind === "item") pushUrl(sharedFailed.path);
-                    loadShared(sharedFailed.build, sharedFailed.path);
+                    const { build, path } = sharedFailed;
+                    // From an item page, land on the plain bench: a pushed build entry
+                    // would reload over the tray on a later Forward.
+                    if (held?.kind === "item") {
+                      pushUrl(benchPath(build.cls, ""));
+                      loadShared(build, null);
+                    } else {
+                      loadShared(build, path);
+                    }
                   }}
                 >
                   Retry
