@@ -10,6 +10,7 @@ from tf2_loadout.schema_client import SchemaClient
 from tf2_loadout.catalog import (
     ALL_CLASSES,
     MEDAL_TYPES,
+    NOTICE_TYPES,
     CatalogService,
 )
 
@@ -37,6 +38,11 @@ async def test_builds_real_catalog_and_caches():
     medal_ids = {r["defindex"] for r in schema_items if r.get("item_type_name") in MEDAL_TYPES}
     assert len(medal_ids) > 1000
     assert not any(catalog.get(d) for d in medal_ids)
+
+    # Same for the anti-cheat notices, which would come back as hats no class can wear.
+    notice_ids = {r["defindex"] for r in schema_items if r.get("item_type_name") in NOTICE_TYPES}
+    assert notice_ids
+    assert not any(catalog.get(d) for d in notice_ids)
 
     # Towering Pillar of Hats is an all-class item: every class lists it.
     for cls in ALL_CLASSES:
