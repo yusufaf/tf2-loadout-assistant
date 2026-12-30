@@ -196,6 +196,17 @@ async def test_class_link_templates_keep_the_class_name(template):
     assert result.summary == "Hat is a cosmetic item for the Heavy. It gives the wearer a hat."
 
 
+async def test_a_stripped_template_leaves_no_empty_brackets():
+    page = {
+        "parse": {
+            "title": "Hat",
+            "wikitext": "'''Hat''' ({{Lang icon|en}} {{x}}) is an unlockable cosmetic item for all classes.",
+        }
+    }
+    result = await LoreService(StubClient(page)).lookup("Hat")
+    assert result.summary == "Hat is an unlockable cosmetic item for all classes."
+
+
 class _PerPageClient:
     """Answers each page with its own distinct lead, counting queries."""
 

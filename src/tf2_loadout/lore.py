@@ -140,6 +140,7 @@ def _lead_from_wikitext(wikitext: str) -> str | None:
     while prev != s:
         prev = s
         s = re.sub(r"\{\{[^{}]*\}\}", "", s, flags=re.S)
+    s = re.sub(r"[ \t]*\([ \t]*\)", "", s)  # brackets that held only a template
     s = re.sub(r"\[\[(?:File|Image):[^\]]*\]\]", "", s, flags=re.I)
     s = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", s)  # [[a|b]] -> b
     s = re.sub(r"\[\[([^\]]*)\]\]", r"\1", s)  # [[a]] -> a
