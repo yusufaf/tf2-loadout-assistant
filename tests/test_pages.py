@@ -35,7 +35,7 @@ ITEMS = [
     ),
     Cosmetic(2, "Pyro Hat", frozenset({"hat"}), ("Pyro",)),
     Cosmetic(3, "All Hat", frozenset({"hat"}), ALL_CLASSES, paintable=True),
-    # No class can wear it, like the live cache's Valve notices (122-124).
+    # No class can wear it: an explicit empty used_by_classes.
     Cosmetic(4, "Nobody Hat", frozenset({"hat"}), ()),
 ]
 

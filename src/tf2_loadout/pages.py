@@ -260,7 +260,8 @@ class SitePages:
     def sitemap_paths(self) -> list[str]:
         """Every indexable path. Region and themed-loadout pages (#39) join here."""
         paths = ["/", *(class_path(c) for c in ALL_CLASSES)]
-        # An item no class can wear is listed by no class browser (Valve notices).
+        # An item no class can wear is listed by no class browser. The catalog has none
+        # today; an explicit empty used_by_classes would make one.
         items = sorted(
             (c for c in self.catalog.all() if c.used_by_classes), key=lambda c: c.defindex
         )

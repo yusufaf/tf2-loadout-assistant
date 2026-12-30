@@ -2,7 +2,8 @@
 
 Source: Steam ``IEconItems_440/GetSchemaItems``. Each raw item is a dict; we keep the
 ones that occupy an equip region (cosmetics) and drop weapons/tools. Tournament and
-community medals are dropped too, and a missing ``used_by_classes`` means all nine classes.
+community medals and Valve's anti-cheat notices are dropped too, and a missing
+``used_by_classes`` means all nine classes.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ ALL_CLASSES: tuple[str, ...] = (
 # type name, not the ``medal`` equip region: real badges and pins (Dueling Badges,
 # Polycount Pin) share that region and are worth keeping.
 MEDAL_TYPES = frozenset({"Tournament Medal", "Community Medal"})
+
+# Valve's anti-cheat notices (defindex 122-124) ship as hats no class can wear.
+NOTICE_TYPES = frozenset({"CheatDetector"})
 
 
 def _equip_regions(raw: dict) -> frozenset[str]:
@@ -117,7 +121,8 @@ def merge_catalog(
     A cosmetic must be a wearable (``item_class`` starting ``tf_wearable``) and have
     resolved equip regions; this excludes weapons that happen to carry a region
     (e.g. mediguns) and wearables whose regions could not be resolved. Tournament and
-    community medals are skipped; a missing ``used_by_classes`` means all nine classes.
+    community medals and anti-cheat notices are skipped; a missing ``used_by_classes``
+    means all nine classes.
 
     ``attrs`` is sparse: only items with a non-default attribute appear in it.
     """
@@ -126,7 +131,7 @@ def merge_catalog(
     for raw in schema_items:
         if not str(raw.get("item_class", "")).startswith("tf_wearable"):
             continue
-        if raw.get("item_type_name") in MEDAL_TYPES:
+        if raw.get("item_type_name") in MEDAL_TYPES | NOTICE_TYPES:
             continue
         regions = equip_regions.get(raw["defindex"])
         if not regions:

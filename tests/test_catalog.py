@@ -236,7 +236,9 @@ def test_merge_treats_null_used_by_classes_as_all_nine_classes():
 
 
 def test_merge_keeps_an_explicit_empty_class_list_empty():
-    [cosmetic] = merge_catalog([SCHEMA_NOTICE], {122: frozenset({"hat"})})
+    raw = {**SCHEMA_ALL_CLASS_HAT, "used_by_classes": []}
+
+    [cosmetic] = merge_catalog([raw], {135: frozenset({"hat"})})
 
     assert cosmetic.used_by_classes == ()
 
@@ -245,6 +247,10 @@ def test_merge_excludes_tournament_and_community_medals():
     regions = {8000: frozenset({"medal"}), 9000: frozenset({"medal"})}
 
     assert merge_catalog([SCHEMA_TOURNAMENT_MEDAL, SCHEMA_COMMUNITY_MEDAL], regions) == []
+
+
+def test_merge_excludes_cheat_detector_notices():
+    assert merge_catalog([SCHEMA_NOTICE], {122: frozenset({"hat"})}) == []
 
 
 def test_merge_keeps_medal_region_badges():
