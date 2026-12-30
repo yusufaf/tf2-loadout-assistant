@@ -52,3 +52,12 @@ export function clashes(
 ): boolean {
   return clashingRegions(a, b, matrix).length > 0;
 }
+
+/** Every region that clashes with an item occupying `regions`, sorted. */
+export function blockedRegions(regions: string[], matrix: ConflictMatrix): string[] {
+  const listedAgainst = Object.keys(matrix).filter((r) =>
+    matrix[r].some((other) => regions.includes(other))
+  );
+  const neighbours = regions.flatMap((r) => matrix[r] ?? []);
+  return [...new Set([...regions, ...neighbours, ...listedAgainst])].sort();
+}

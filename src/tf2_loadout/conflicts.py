@@ -47,6 +47,14 @@ def _conflicting_regions(
     return frozenset(out)
 
 
+def blocked_regions(
+    regions: frozenset[str], matrix: ConflictMatrix
+) -> frozenset[str]:
+    """Every region that conflicts with an item occupying ``regions``."""
+    listed_against = {r for r, others in matrix.items() if others & regions}
+    return regions.union(listed_against, *(matrix.get(r, frozenset()) for r in regions))
+
+
 def find_conflicts(
     items: list[Cosmetic], conflict_matrix: ConflictMatrix | None = None
 ) -> list[Conflict]:

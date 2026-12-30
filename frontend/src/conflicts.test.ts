@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clashes, clashingRegions, type ConflictMatrix } from "./conflicts";
+import { blockedRegions, clashes, clashingRegions, type ConflictMatrix } from "./conflicts";
 
 // Mirrors tests/test_conflicts.py: the Python implementation is the source of truth.
 const MATRIX: ConflictMatrix = {
@@ -54,5 +54,28 @@ describe("clashes", () => {
 
   it("is false when either side has no regions", () => {
     expect(clashes([], ["hat"], MATRIX)).toBe(false);
+  });
+});
+
+describe("blockedRegions", () => {
+  it("includes the item's own regions", () => {
+    expect(blockedRegions(["feet"], MATRIX)).toEqual(["feet"]);
+  });
+
+  it("adds the matrix neighbours, sorted", () => {
+    expect(blockedRegions(["whole_head"], MATRIX)).toEqual([
+      "face",
+      "glasses",
+      "hat",
+      "whole_head",
+    ]);
+  });
+
+  it("reads the matrix in both directions", () => {
+    expect(blockedRegions(["hat"], { whole_head: ["hat"] })).toEqual(["hat", "whole_head"]);
+  });
+
+  it("is empty for an item with no regions", () => {
+    expect(blockedRegions([], MATRIX)).toEqual([]);
   });
 });
