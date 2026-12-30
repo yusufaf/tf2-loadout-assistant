@@ -140,9 +140,11 @@ Layout constants: app caps at `1180px` centered; the bench is a `1fr 340px` grid
 
 | Component | Class | Notes |
 |---|---|---|
-| Item card | `.cell` | Backpack-slot look: gradient fill, 2px ink border, 4px gold-deep top edge ("quality edge"), hard shadow, `.selected`/`.dimmed` modifiers, `.equipped-tick` badge. Equip is a real `.cell-equip` button inside `.name`, stretched over the whole card by an `::after` overlay; the `bp.tf` link is its sibling, raised above the overlay with `z-index: 1`. The card's focus ring is drawn on `.cell` via `:has(> .name > .cell-equip:focus-visible)` on purpose, with the button's own outline suppressed, so don't restore the button outline (it would draw a second ring) |
+| Item card | `.cell` | Backpack-slot look: gradient fill, 2px ink border, 4px gold-deep top edge ("quality edge"), hard shadow, `.selected`/`.dimmed` modifiers, `.equipped-tick` badge. Equip is a real `.cell-equip` button inside `.name`, stretched over the whole card by an `::after` overlay; the Details and `bp.tf` links (`.cell-links`, both `.bptf`) are its siblings, raised above the overlay with `z-index: 1`. The card's focus ring is drawn on `.cell` via `:has(> .name > .cell-equip:focus-visible)` on purpose, with the button's own outline suppressed, so don't restore the button outline (it would draw a second ring) |
 | Tray panel | `.tray` | Sticky, paper-dark, 3px ink border |
 | Equipped row | `.slot` | `.clash` modifier switches border/background to stamp/blush |
+| Item page | `.item-page` | Replaces the grid in the left column. A paper-lit panel with the card's gold-deep quality edge; `.item-head` (icon, name, regions, a `.save-btn` equip button), an `.item-facts` list, and sections ruled off with a 2px ink line. Links are ink with the orange hover |
+| Wear-with row | `.pair-list` of `.slot` | The tray's row reused in an auto-fill grid, `.clash` when the two can't be worn together, with the verdict in a `small` under the name |
 | Conflict warning | `.stamp` | Rotated -4deg, stamp-colored, uppercase — reserved for the INCOMPATIBLE state, don't reuse the rotation trick elsewhere |
 | Class picker | `.class-chip` | `aria-pressed="true"` flips it to `--red` fill + white text/icon |
 | Filter toggle | `.filter-chip`, `.sort-dir`, `.segmented button` | Square, hairline border, `aria-pressed="true"` flips to `--red` fill (matches `.class-chip` — see Part 2d below) |
