@@ -1,40 +1,18 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { backpackUrl, fetchLore, formatPrice, wikiUrl, type Cosmetic, type Lore } from "./api";
+import AppLink from "./AppLink";
 import { CLASSES } from "./classes";
 import type { ConflictMatrix } from "./conflicts";
 import {
   PAIRS_SHOWN,
   conflictSentence,
   emptyPairsNote,
-  isPlainClick,
   pairings,
   priceAge,
   trayClashes,
   type ItemLoad,
 } from "./itemDetail";
-import { benchPath, itemPath } from "./routes";
-
-/** A same-app link: a plain click stays in the app, anything else is the browser's. */
-function AppLink({
-  href,
-  onFollow,
-  children,
-}: {
-  href: string;
-  onFollow: () => void;
-  children: ReactNode;
-}) {
-  function follow(e: MouseEvent) {
-    if (!isPlainClick(e)) return;
-    e.preventDefault();
-    onFollow();
-  }
-  return (
-    <a href={href} onClick={follow}>
-      {children}
-    </a>
-  );
-}
+import { benchPath, itemPath, regionPath, regionSlug } from "./routes";
 
 type LoreState = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; lore: Lore | null };
 
@@ -230,6 +208,7 @@ export default function ItemPage({
   onEquip,
   onOpen,
   onClass,
+  onRegion,
   onBench,
   onRetryItem,
   onRetryBench,
@@ -246,6 +225,7 @@ export default function ItemPage({
   onEquip: (item: Cosmetic) => void;
   onOpen: (item: Cosmetic) => void;
   onClass: (cls: string) => void;
+  onRegion: (slug: string) => void;
   onBench: () => void;
   onRetryItem: () => void;
   onRetryBench: () => void;
@@ -303,9 +283,14 @@ export default function ItemPage({
           </h2>
           <div className="regions">
             {item.equip_regions.map((r) => (
-              <span key={r} className="region">
+              <AppLink
+                key={r}
+                className="region"
+                href={regionPath(regionSlug(r))}
+                onFollow={() => onRegion(regionSlug(r))}
+              >
                 {r}
-              </span>
+              </AppLink>
             ))}
           </div>
           <button type="button" className="save-btn" onClick={() => onEquip(item)}>

@@ -143,7 +143,8 @@ Layout constants: app caps at `1180px` centered; the bench is a `1fr 340px` grid
 | Item card | `.cell` | Backpack-slot look: gradient fill, 2px ink border, 4px gold-deep top edge ("quality edge"), hard shadow, `.selected`/`.dimmed` modifiers, `.equipped-tick` badge. Equip is a real `.cell-equip` button inside `.name`, stretched over the whole card by an `::after` overlay; the Details and `bp.tf` links (`.cell-links`, both `.bptf`) are its siblings, raised above the overlay with `z-index: 1`. The card's focus ring is drawn on `.cell` via `:has(> .name > .cell-equip:focus-visible)` on purpose, with the button's own outline suppressed, so don't restore the button outline (it would draw a second ring) |
 | Tray panel | `.tray` | Sticky, paper-dark, 3px ink border |
 | Equipped row | `.slot` | `.clash` modifier switches border/background to stamp/blush |
-| Item page | `.item-page` | Replaces the grid in the left column. A paper-lit panel with the card's gold-deep quality edge; `.item-head` (icon, name, regions, a `.save-btn` equip button), an `.item-facts` list, and sections ruled off with a 2px ink line. Links are ink with the orange hover |
+| Item page | `.item-page` | Replaces the grid in the left column. A paper-lit panel with the card's gold-deep quality edge; `.item-head` (icon, name, regions, a `.save-btn` equip button), an `.item-facts` list, and sections ruled off with a 2px ink line. Links are ink with the orange hover; region badges are `a.region`, which keep the badge look, underlined, with an ink hover fill |
+| Region pages | `.item-page` | `/regions` and `/region/<slug>` (`RegionPage.tsx`) reuse the item page's panel, `.item-facts` and `.filter-chip` class picker, and list regions or items as a `.pair-list` of `.slot` |
 | Wear-with row | `.pair-list` of `.slot` | The tray's row reused in an auto-fill grid, `.clash` when the two can't be worn together, with the verdict in a `small` under the name |
 | Conflict warning | `.stamp` | Rotated -4deg, stamp-colored, uppercase — reserved for the INCOMPATIBLE state, don't reuse the rotation trick elsewhere |
 | Class picker | `.class-chip` | `aria-pressed="true"` flips it to `--red` fill + white text/icon |
@@ -186,8 +187,8 @@ In-universe Mann Co. register in labels and status copy: "Try it on before you t
 - No visual regression test — the frontend test suite (`bun run test`) covers only pure logic modules (`filters.ts`, `conflicts.ts`); there is no DOM environment. Visual changes must be checked with real screenshots.
 - Item-quality colors are reserved but not wired to any data.
 - Social preview baseline is done (static `og:image` card, manifest, favicon
-  PNG/ICO, `robots.txt` — see `frontend/index.html`). The server gives each route its
-  own title, description and canonical URL (`src/tf2_loadout/pages.py`) and serves
+  PNG/ICO, `robots.txt` — see `frontend/index.html`). The server gives each route,
+  the equip-region pages included, its own title, description and canonical URL (`src/tf2_loadout/pages.py`) and serves
   `/sitemap.xml` from the catalog; item and shared `/b/` pages get a server-drawn card
   (`src/tf2_loadout/loadout_image.py`, the same PNG as the tray's Download image). The
   crawlable block shown in `#root` before the app mounts (`.crawl`) reuses the noscript

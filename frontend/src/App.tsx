@@ -4,6 +4,7 @@ import {
   fetchCosmetics,
   fetchConflicts,
   fetchConflictMatrix,
+  fetchEquipRegions,
   fetchChatAvailable,
   fetchMe,
   steamLoginUrl,
@@ -15,6 +16,7 @@ import {
   backpackUrl,
   type Cosmetic,
   type Conflict,
+  type EquipRegions,
 } from "./api";
 import {
   backpackBusy,
@@ -40,8 +42,11 @@ import {
 } from "./filters";
 import { MAX_EQUIPPED, type ConflictMatrix } from "./conflicts";
 import { CLASSES } from "./classes";
+import AppLink from "./AppLink";
 import FilterBar from "./FilterBar";
 import ItemPage from "./ItemPage";
+import { RegionIndex, RegionPage } from "./RegionPage";
+import { regionClass } from "./regions";
 import { isPlainClick, loadFor, type ItemLoad } from "./itemDetail";
 import { useSavedLoadouts } from "./useSavedLoadouts";
 import { mergeFresh } from "./savedLoadouts";
@@ -56,14 +61,17 @@ import {
 import { withoutParam } from "./urlParams";
 import {
   NO_LOADOUT,
+  REGIONS_PATH,
   benchPath,
   buildPath,
   documentTitle,
   initialView,
+  isPageLanding,
   itemClass,
   itemPath,
   leavingPath,
   parseRoute,
+  regionPath,
   settleLanding,
   urlPath,
   withPath,
@@ -159,6 +167,8 @@ export default function App() {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [matrix, setMatrix] = useState<ConflictMatrix | null>(null);
   const [matrixFailed, setMatrixFailed] = useState(false);
+  const [regions, setRegions] = useState<EquipRegions | null>(null);
+  const [regionsFailed, setRegionsFailed] = useState(false);
   const [shareNote, setShareNote] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   // The bench before the last advisor Equip. Offered only while `applied` is still the
@@ -193,6 +203,7 @@ export default function App() {
   const saved = useSavedLoadouts(steamId);
   const savedLocked = saved.busy || saved.status !== "ready";
   const classbarRef = useRef<HTMLDivElement>(null);
+  const regionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const loadToken = useRef(0);
 
@@ -354,6 +365,34 @@ export default function App() {
     return () => clearTimeout(urlTimer.current);
   }, [target]);
 
+  // The equip regions are static too, but only their own pages need them.
+  const needsRegions = held?.kind === "region" || held?.kind === "regions";
+  useEffect(() => {
+    if (!needsRegions || regions) return;
+    let active = true;
+    setRegionsFailed(false);
+    fetchEquipRegions()
+      .then((r) => active && setRegions(r))
+      .catch(() => active && setRegionsFailed(true));
+    return () => {
+      active = false;
+    };
+  }, [needsRegions, regions, apiRetry]);
+
+  // A region page opens on the class in use; once the region is known, it moves to one
+  // that can wear something there. The class and landing change together, or the landing
+  // would stop holding.
+  useEffect(() => {
+    if (held?.kind !== "region") return;
+    const region = regions?.regions.find((r) => r.slug === held.slug);
+    if (!region) return;
+    const c = regionClass(region, cls);
+    if (c === cls) return;
+    setCls(c);
+    setLanding({ ...held, cls: c });
+    setAdvisorUndo(null);
+  }, [held, regions, cls]);
+
   // The tab title follows the bench at once; only the URL write waits.
   const title = documentTitle(held, cls, opened);
   useEffect(() => {
@@ -458,7 +497,7 @@ export default function App() {
     const token = ++loadToken.current;
     const prev = { cls, loadout };
     const next = benchForSuggestion(prev, items, forCls);
-    leaveItemPage(next.cls, query);
+    leavePage(next.cls, query);
     setCls(next.cls);
     setLoadout(next.loadout);
     setAdvisorUndo({ applied: next, prev });
@@ -469,7 +508,7 @@ export default function App() {
     if (!advisorUndo) return;
     const { prev } = advisorUndo;
     const token = ++loadToken.current;
-    leaveItemPage(prev.cls, query);
+    leavePage(prev.cls, query);
     setCls(prev.cls);
     setLoadout(prev.loadout);
     setAdvisorUndo(null);
@@ -480,7 +519,7 @@ export default function App() {
     }
   }
   // The only path that adds a history entry: for a class change, and for opening or
-  // leaving an item page. The entry being left is settled first (see `leavingPath`), which
+  // leaving an item or region page. The entry being left is settled first (see `leavingPath`), which
   // also flushes a pending ?q= write.
   function pushUrl(target: string) {
     clearTimeout(urlTimer.current);
@@ -489,7 +528,7 @@ export default function App() {
   }
   function changeClass(c: string) {
     if (c === cls) {
-      if (held?.kind === "item") showBench();
+      if (isPageLanding(held)) showBench();
       return;
     }
     pushUrl(benchPath(c, query));
@@ -507,6 +546,24 @@ export default function App() {
     setLanding({ kind: "item", defindex: item.defindex, path, cls: c, name: item.name });
     loadItem(item.defindex, item);
   }
+  function showRegion(slug: string) {
+    const path = regionPath(slug);
+    pushUrl(path);
+    setQuery("");
+    setLanding({ kind: "region", slug, path, cls, inApp: true });
+  }
+  function showRegions() {
+    // The footer links here from every page, this one included: another entry would make
+    // Back seem dead.
+    if (held?.kind === "regions") {
+      window.scrollTo(0, 0);
+      regionsHeadingRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    pushUrl(REGIONS_PATH);
+    setQuery("");
+    setLanding({ kind: "regions", path: REGIONS_PATH, cls, inApp: true });
+  }
   function showBench() {
     pushUrl(benchPath(cls, ""));
     setLanding(null);
@@ -514,14 +571,14 @@ export default function App() {
     // Not the search box: focusing that opens a phone's keyboard.
     classbarRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
   }
-  // Called before a search or class change made from an item page: those replace the URL,
+  // Called before a search or class change made from an item or region page: those replace the URL,
   // which would make Back skip the page the player was reading.
-  function leaveItemPage(c: string, q: string) {
-    if (held?.kind === "item" && (c !== cls || q !== "")) pushUrl(benchPath(c, q));
+  function leavePage(c: string, q: string) {
+    if (isPageLanding(held) && (c !== cls || q !== "")) pushUrl(benchPath(c, q));
   }
-  // The item page's own class picker: the URL names no class, so no history entry.
-  function changeItemClass(c: string) {
-    if (held?.kind !== "item" || c === cls) return;
+  // An item or region page's own class picker: the URL names no class, so no history entry.
+  function changePageClass(c: string) {
+    if ((held?.kind !== "item" && held?.kind !== "region") || c === cls) return;
     setCls(c);
     setLanding({ ...held, cls: c });
     setAdvisorUndo(null);
@@ -625,7 +682,7 @@ export default function App() {
     // validated classes); an unknown one would leak into the chat prefix, so keep the
     // current class.
     if (CLASSES.includes(savedCls)) {
-      leaveItemPage(savedCls, query);
+      leavePage(savedCls, query);
       setCls(savedCls);
     }
     // Show the saved copy at once, then swap in the catalog's current prices and images.
@@ -746,8 +803,9 @@ export default function App() {
 
   const page = held?.kind === "item" ? loadFor(itemLoad, held.defindex) : null;
   const benchFailed = status === BENCH_UNREACHABLE || (matrixFailed && !matrix);
-  const benchReady =
-    status === "" && matrix !== null && listed?.cls === cls && listed.query === query;
+  const listReady = status === "" && listed?.cls === cls && listed.query === query;
+  const benchReady = listReady && matrix !== null;
+  const retryApi = () => setApiRetry((n) => n + 1);
 
   return (
     <div className="app">
@@ -808,13 +866,13 @@ export default function App() {
               placeholder={`Search ${cls} cosmetics…`}
               value={query}
               onChange={(e) => {
-                leaveItemPage(cls, e.target.value);
+                leavePage(cls, e.target.value);
                 setQuery(e.target.value);
               }}
             />
           </div>
 
-          {!page && (
+          {!isPageLanding(held) && (
             <FilterBar
               state={filters}
               onChange={setFilters}
@@ -839,17 +897,48 @@ export default function App() {
               equipped={equippedIds.has(page.defindex)}
               onEquip={equip}
               onOpen={showItem}
-              onClass={changeItemClass}
+              onClass={changePageClass}
+              onRegion={showRegion}
               onBench={showBench}
               onRetryItem={() =>
                 loadItem(page.defindex, page.kind === "failed" ? page.item : null)
               }
-              onRetryBench={() => setApiRetry((n) => n + 1)}
+              onRetryBench={retryApi}
+            />
+          ) : held?.kind === "regions" ? (
+            <RegionIndex
+              headingRef={regionsHeadingRef}
+              cls={cls}
+              inApp={held.inApp}
+              regions={regions}
+              failed={regionsFailed}
+              onRegion={showRegion}
+              onBench={showBench}
+              onRetry={retryApi}
+            />
+          ) : held?.kind === "region" ? (
+            <RegionPage
+              key={held.slug}
+              slug={held.slug}
+              cls={cls}
+              inApp={held.inApp}
+              regions={regions}
+              failed={regionsFailed}
+              cosmetics={cosmetics}
+              listStatus={
+                status === BENCH_UNREACHABLE ? "failed" : listReady ? "ready" : "loading"
+              }
+              onRegion={showRegion}
+              onRegions={showRegions}
+              onOpen={showItem}
+              onClass={changePageClass}
+              onBench={showBench}
+              onRetry={retryApi}
             />
           ) : status === BENCH_UNREACHABLE ? (
             <p className="status error" role="alert">
               {status}{" "}
-              <button type="button" onClick={() => setApiRetry((n) => n + 1)}>
+              <button type="button" onClick={retryApi}>
                 Retry
               </button>
             </p>
@@ -1022,9 +1111,9 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     const { build, path } = sharedFailed;
-                    // From an item page, land on the plain bench: a pushed build entry
+                    // From an item or region page, land on the plain bench: a pushed build entry
                     // would reload over the tray on a later Forward.
-                    if (held?.kind === "item") {
+                    if (isPageLanding(held)) {
                       pushUrl(benchPath(build.cls, ""));
                       loadShared(build, null);
                     } else {
@@ -1148,6 +1237,11 @@ export default function App() {
       </div>
 
       <footer className="site-footer">
+        <p>
+          <AppLink href={REGIONS_PATH} onFollow={showRegions}>
+            Equip regions
+          </AppLink>
+        </p>
         <a
           className="source-badge"
           href="https://github.com/yusufaf/tf2-loadout-assistant"
