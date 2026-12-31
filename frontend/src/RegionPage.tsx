@@ -139,7 +139,10 @@ function RegionList({
       </p>
     );
   }
-  if (listStatus === "loading") return <p className="status">Loading the {cls}'s cosmetics…</p>;
+  // A class that can wear nothing here is about to be switched by `App`.
+  if (listStatus === "loading" || !region.classes[cls]) {
+    return <p className="status">Loading the cosmetics that use it…</p>;
+  }
   const items = regionItems(cosmetics, region.slug);
   const shown = showAll ? items : items.slice(0, PAIRS_SHOWN);
   return (
