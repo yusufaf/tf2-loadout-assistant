@@ -381,9 +381,10 @@ export default function App() {
 
   // A region page opens on the class in use; once the region is known, it moves to one
   // that can wear something there. The class and landing change together, or the landing
-  // would stop holding.
+  // would stop holding. Not while a shared link's lookup is in flight: `loadShared` would
+  // take the move for the player's own and drop the loadout.
   useEffect(() => {
-    if (held?.kind !== "region") return;
+    if (held?.kind !== "region" || sharedLoading) return;
     const region = regions?.regions.find((r) => r.slug === held.slug);
     if (!region) return;
     const c = regionClass(region, cls);
@@ -391,7 +392,7 @@ export default function App() {
     setCls(c);
     setLanding({ ...held, cls: c });
     setAdvisorUndo(null);
-  }, [held, regions, cls]);
+  }, [held, regions, cls, sharedLoading]);
 
   // The tab title follows the bench at once; only the URL write waits.
   const title = documentTitle(held, cls, opened);
