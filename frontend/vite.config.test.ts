@@ -15,6 +15,8 @@ describe("vite dev proxy", () => {
     const routes = [
       ...CLASSES.map((c) => `/${c.toLowerCase()}`),
       "/item/1",
+      "/regions",
+      "/region/hat",
       "/b/x",
       "/og-image.png",
     ];

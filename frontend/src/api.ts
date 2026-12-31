@@ -74,6 +74,34 @@ export async function fetchConflictMatrix(): Promise<ConflictMatrix> {
   return (await res.json()).matrix;
 }
 
+export interface EquipRegion {
+  slug: string;
+  label: string;
+  total: number;
+  /** How many each class can wear; a class that can wear none is left out. */
+  classes: Record<string, number>;
+  /** Slugs of the other regions it can't be combined with. */
+  blocks: string[];
+  summary: string;
+}
+
+export interface EquipRegions {
+  summary: string;
+  regions: EquipRegion[];
+}
+
+const EQUIP_REGIONS_TIMEOUT_MS = 10_000;
+
+/** What the region pages say. Static, so fetch it once and keep it. Throws on a network
+ * error, a non-2xx or no answer within `EQUIP_REGIONS_TIMEOUT_MS`. */
+export async function fetchEquipRegions(): Promise<EquipRegions> {
+  const res = await fetch("/equip-regions", {
+    signal: AbortSignal.timeout(EQUIP_REGIONS_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`equip-regions ${res.status}`);
+  return res.json();
+}
+
 const COSMETIC_ITEM_TIMEOUT_MS = 10_000;
 
 /** One item, re-resolved for an advisor chip. Throws on a network error, a non-2xx, or

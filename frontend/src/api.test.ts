@@ -7,6 +7,7 @@ import {
   fetchCosmetic,
   fetchCosmeticDetail,
   fetchCosmetics,
+  fetchEquipRegions,
   fetchInventory,
   fetchLoadoutImage,
   fetchLoadouts,
@@ -126,6 +127,21 @@ describe("fetchLoadoutImage", () => {
       "TimeoutError"
     );
     expect(timeout).toHaveBeenCalledWith(30_000);
+  });
+});
+
+describe("fetchEquipRegions", () => {
+  it("returns the regions, with a timeout signal", async () => {
+    const body = { summary: "An equip region is…", regions: [] };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(body));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchEquipRegions()).resolves.toEqual(body);
+    expect(fetchMock).toHaveBeenCalledWith("/equip-regions", { signal: expect.any(AbortSignal) });
+  });
+
+  it("rejects on a non-2xx", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 502 })));
+    await expect(fetchEquipRegions()).rejects.toThrow("equip-regions 502");
   });
 });
 

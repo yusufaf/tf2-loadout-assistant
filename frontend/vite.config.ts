@@ -15,6 +15,7 @@ export default defineConfig({
       '/auth': 'http://127.0.0.1:8000',
       '/cosmetics': 'http://127.0.0.1:8000',
       '/equip-conflicts': 'http://127.0.0.1:8000',
+      '/equip-regions': 'http://127.0.0.1:8000',
       '/lore': 'http://127.0.0.1:8000',
       '/chat': 'http://127.0.0.1:8000',
       '/loadout': 'http://127.0.0.1:8000',
