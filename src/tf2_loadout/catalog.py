@@ -251,7 +251,12 @@ class CatalogService:
     ):
         self._cosmetics = list(cosmetics)
         self._by_defindex = {c.defindex: c for c in self._cosmetics}
-        self._conflict_matrix = conflict_matrix or {}
+        # Folded like the items' own regions (see merge_catalog), so the two still match.
+        matrix: dict[str, frozenset[str]] = {}
+        for region, others in (conflict_matrix or {}).items():
+            key = region.lower()
+            matrix[key] = matrix.get(key, frozenset()) | {o.lower() for o in others}
+        self._conflict_matrix = matrix
 
     def __len__(self) -> int:
         return len(self._cosmetics)

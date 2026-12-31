@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tf2_loadout.catalog import ALL_CLASSES, merge_catalog, parse_schema_items
+from tf2_loadout.catalog import ALL_CLASSES, CatalogService, merge_catalog, parse_schema_items
 from tf2_loadout.conflicts import find_conflicts
 from tf2_loadout.models import Cosmetic, ItemAttrs
 from tf2_loadout.security_headers import CSP_DIRECTIVES
@@ -326,3 +326,12 @@ def test_region_names_fold_case():
     assert cosmetic.equip_regions == frozenset({"back"})
     [conflict] = find_conflicts([cosmetic, other])
     assert conflict.regions == frozenset({"back"})
+
+
+def test_conflict_matrix_names_fold_case_too():
+    # Else a mixed-case matrix name would match no item's (folded) region.
+    catalog = CatalogService(
+        [], {"Whole_Head": frozenset({"Hat"}), "whole_head": frozenset({"face"})}
+    )
+
+    assert catalog.conflict_matrix == {"whole_head": frozenset({"hat", "face"})}
