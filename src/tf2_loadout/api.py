@@ -77,6 +77,7 @@ from tf2_loadout.ratelimit import (
     RateLimits,
     client_key,
 )
+from tf2_loadout.regions import build_regions, regions_summary
 from tf2_loadout.security_headers import SecurityHeaders
 from tf2_loadout.share_link import SharedBuild, drawable, known_ids
 from tf2_loadout.spa import SpaFiles
@@ -263,6 +264,20 @@ class CosmeticOut(BaseModel):
 
 class CosmeticDetailOut(CosmeticOut):
     description: str | None
+
+
+class RegionOut(BaseModel):
+    slug: str
+    label: str
+    total: int
+    classes: dict[str, int]
+    blocks: list[str]
+    summary: str
+
+
+class RegionsOut(BaseModel):
+    summary: str
+    regions: list[RegionOut]
 
 
 class ConflictOut(BaseModel):
@@ -497,6 +512,23 @@ def create_app(
     # Pricing is fixed for the app's life, so this is computed once.
     prices_as_of = pricing.as_of()
 
+    # So is the catalog.
+    regions = build_regions(catalog)
+    regions_out = RegionsOut(
+        summary=regions_summary(regions),
+        regions=[
+            RegionOut(
+                slug=r.slug,
+                label=r.label,
+                total=len(r.items),
+                classes=dict(r.classes),
+                blocks=list(r.blocks),
+                summary=r.summary,
+            )
+            for r in regions.values()
+        ],
+    )
+
     def to_out(cosmetic: Cosmetic) -> CosmeticOut:
         price = pricing.get(cosmetic.defindex)
         return CosmeticOut(
@@ -658,6 +690,12 @@ def create_app(
                 for region, others in catalog.conflict_matrix.items()
             }
         }
+
+    @app.get("/equip-regions")
+    def equip_regions() -> RegionsOut:
+        """What the region pages say. Counts only: they list the class's items from the
+        ``/cosmetics`` answer the bench already holds."""
+        return regions_out
 
     @app.get("/cosmetics/{defindex}")
     def get_cosmetic(defindex: int) -> CosmeticDetailOut:
@@ -966,7 +1004,9 @@ def create_app(
     # Per-route titles, descriptions and canonical URLs need an origin, and the origin
     # comes only from PUBLIC_BASE_URL: without it pages are served as built.
     pages = (
-        SitePages(catalog, pricing, canonical_origin, draws_images=images is not None)
+        SitePages(
+            catalog, pricing, regions, canonical_origin, draws_images=images is not None
+        )
         if canonical_origin
         else None
     )
@@ -995,6 +1035,7 @@ def create_app(
             SpaFiles(
                 frontend_dist,
                 known_item=lambda d: catalog.get(d) is not None,
+                known_region=regions.__contains__,
                 page=pages.page if pages else None,
             ),
             name="frontend",

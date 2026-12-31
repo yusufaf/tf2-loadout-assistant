@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import html
 import xml.sax.saxutils
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
 from tf2_loadout.catalog import ALL_CLASSES, CatalogService
 from tf2_loadout.conflicts import blocked_regions
 from tf2_loadout.models import Cosmetic, Price
 from tf2_loadout.pricing import PricingService
+from tf2_loadout.regions import Region, classes_phrase, or_list, region_slug, regions_summary
 from tf2_loadout.share_link import (
     SharedBuild,
     drawable,
@@ -32,16 +33,21 @@ from tf2_loadout.spa import (
     BUILD_PREFIX,
     CLASS_PATHS,
     ITEM_PATH,
+    REGION_PATH,
+    REGIONS_PATH,
     SITE_NAME,
     Page,
     class_path,
     item_path,
+    region_path,
 )
 
 # The class a fresh item URL opens on (routes.ts's DEFAULT_CLASS).
 DEFAULT_CLASS = "Spy"
 SITE_IMAGE = "/og-image.png"
 _TITLE_NAMES = 3
+# A region page's block links this many of its items; the rest are in the sitemap.
+REGION_ITEMS_SHOWN = 24
 
 _CURRENCY_LABEL = {"metal": "ref", "keys": "keys", "key": "key", "hat": "hat", "usd": "USD"}
 
@@ -71,22 +77,17 @@ def item_title(name: str) -> str:
     return f"{name}: equip region and conflicts — {SITE_NAME}"
 
 
+# Pinned against REGIONS_TITLE in frontend/src/routes.ts.
+REGIONS_TITLE = f"TF2 equip regions and which cosmetics conflict — {SITE_NAME}"
+
+
+def region_title(label: str) -> str:
+    """Pinned against regionTitle in frontend/src/routes.ts."""
+    return f"TF2 {label} equip region: cosmetics and conflicts — {SITE_NAME}"
+
+
 def _wearers(c: Cosmetic) -> list[str]:
     return [cls for cls in ALL_CLASSES if cls in c.used_by_classes]
-
-
-def _or_list(words: Sequence[str]) -> str:
-    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
-
-
-def _classes_phrase(classes: Sequence[str]) -> str | None:
-    if not classes:
-        return None
-    if len(classes) == len(ALL_CLASSES):
-        return "all classes"
-    if len(classes) == 1:
-        return classes[0]
-    return f"{', '.join(classes[:-1])} and {classes[-1]}"
 
 
 def item_class(c: Cosmetic) -> str | None:
@@ -102,9 +103,16 @@ def _e(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+def _nav(links: Iterable[tuple[str, str]]) -> str:
+    items = "".join(f'<li><a href="{_e(path)}">{_e(text)}</a></li>' for path, text in links)
+    return f"<nav><ul>{items}</ul></nav>" if items else ""
+
+
 def _class_nav(classes: Sequence[str]) -> str:
-    links = "".join(f'<li><a href="{class_path(c)}">{_e(c)}</a></li>' for c in classes)
-    return f"<nav><ul>{links}</ul></nav>"
+    return _nav((class_path(c), c) for c in classes)
+
+
+_REGIONS_NAV = _nav([(REGIONS_PATH, "Equip regions")])
 
 
 def _block(heading: str, text: str, extra: str = "") -> str:
@@ -116,11 +124,13 @@ class SitePages:
         self,
         catalog: CatalogService,
         pricing: PricingService,
+        regions: Mapping[str, Region],
         origin: str,
         draws_images: bool,
     ) -> None:
         self.catalog = catalog
         self.pricing = pricing
+        self.regions = regions
         self.origin = origin
         self.draws_images = draws_images
         self._site = {
@@ -137,6 +147,11 @@ class SitePages:
         if m := ITEM_PATH.fullmatch(path):
             c = self.catalog.get(int(m[1]))
             return self._item(c) if c is not None else self._generic()
+        if path == REGIONS_PATH:
+            return self._region_index()
+        if m := REGION_PATH.fullmatch(path):
+            region = self.regions.get(m[1])
+            return self._region(region) if region is not None else self._generic()
         if path.startswith(BUILD_PREFIX) and len(path) > len(BUILD_PREFIX):
             return self._build(path.removeprefix(BUILD_PREFIX))
         return None
@@ -157,7 +172,7 @@ class SitePages:
                 SITE_NAME,
                 "Browse every TF2 cosmetic a class can wear, try on a loadout, catch "
                 "equip-region conflicts and see backpack.tf price estimates.",
-                _class_nav(ALL_CLASSES),
+                _class_nav(ALL_CLASSES) + _REGIONS_NAV,
             ),
         )
 
@@ -168,7 +183,16 @@ class SitePages:
             f"Browse the {n} TF2 cosmetics the {cls} can wear: try on a loadout, catch "
             "equip-region conflicts, and see backpack.tf price estimates."
         )
-        url = f"{self.origin}{class_path(cls)}"
+        return self._collection(
+            class_path(cls),
+            title,
+            description,
+            _block(f"{cls} cosmetics", description, _class_nav(ALL_CLASSES) + _REGIONS_NAV),
+        )
+
+    def _collection(self, path: str, title: str, description: str, body: str) -> Page:
+        """A page that lists cosmetics, or lists the pages that do."""
+        url = f"{self.origin}{path}"
         return Page(
             url=url,
             image=self._image(),
@@ -184,18 +208,40 @@ class SitePages:
                     "isPartOf": self._site,
                 },
             ),
-            body=_block(f"{cls} cosmetics", description, _class_nav(ALL_CLASSES)),
+            body=body,
+        )
+
+    def _region_index(self) -> Page:
+        description = regions_summary(self.regions)
+        nav = _nav((region_path(r.slug), r.label) for r in self.regions.values())
+        return self._collection(
+            REGIONS_PATH,
+            REGIONS_TITLE,
+            description,
+            _block("TF2 equip regions", description, nav),
+        )
+
+    def _region(self, r: Region) -> Page:
+        links = [(REGIONS_PATH, "All equip regions")]
+        links += [(region_path(b), f"{self.regions[b].label} equip region") for b in r.blocks]
+        links += [(item_path(c), c.name) for c in r.items[:REGION_ITEMS_SHOWN]]
+        links += [(class_path(cls), f"{cls} cosmetics") for cls, _ in r.classes]
+        return self._collection(
+            region_path(r.slug),
+            region_title(r.label),
+            r.summary,
+            _block(f"{r.label} equip region", r.summary, _nav(links)),
         )
 
     def _item(self, c: Cosmetic) -> Page:
         wearers = _wearers(c)
-        phrase = _classes_phrase(wearers)
+        phrase = classes_phrase(wearers)
         for_whom = f" for {phrase}" if phrase else ""
         blocked = sorted(blocked_regions(c.equip_regions, self.catalog.conflict_matrix))
         description = (
             f"{c.name}: a TF2 cosmetic{for_whom}. "
             f"Equip regions: {', '.join(sorted(c.equip_regions))}. "
-            f"Can't be worn with other {_or_list(blocked)} cosmetics."
+            f"Can't be worn with other {or_list(blocked)} cosmetics."
         )
         if c.paintable:
             description += " Paintable."
@@ -218,8 +264,13 @@ class SitePages:
         if icon := c.image_url_large or c.image_url:
             ld["image"] = icon
         extra = f"<p>{_e(c.description)}</p>" if c.description else ""
-        if wearers:
-            extra += _class_nav(wearers)
+        slugs = [region_slug(name) for name in sorted(c.equip_regions)]
+        extra += _nav(
+            (region_path(s), f"{self.regions[s].label} equip region")
+            for s in slugs
+            if s in self.regions
+        )
+        extra += _class_nav(wearers)
         return Page(
             url=url,
             image=image,
@@ -268,8 +319,9 @@ class SitePages:
         )
 
     def sitemap_paths(self) -> list[str]:
-        """Every indexable path. Region and themed-loadout pages (#39) join here."""
-        paths = ["/", *(class_path(c) for c in ALL_CLASSES)]
+        """Every indexable path. Themed-loadout pages (#39) join here."""
+        paths = ["/", *(class_path(c) for c in ALL_CLASSES), REGIONS_PATH]
+        paths += [region_path(slug) for slug in self.regions]
         # An item no class can wear is listed by no class browser. The catalog has none
         # today; an explicit empty used_by_classes would make one.
         items = sorted(

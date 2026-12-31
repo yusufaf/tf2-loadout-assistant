@@ -4,14 +4,16 @@
  *   /                    the default bench
  *   /<class>?q=<search>  a class's bench, with its search
  *   /item/<defindex>-<name-slug>
+ *   /regions             every equip region
+ *   /region/<slug>       one equip region
  *   /b/<payload>         a shared loadout (the payload grammar belongs to shareLink.ts)
  *
  * `src/tf2_loadout/spa.py` serves index.html for exactly these paths, so the two mirror
  * each other the way conflicts.ts mirrors conflicts.py.
  *
- * Item, build and home URLs are landings: the URL keeps showing one only while the
- * bench still holds what it set up, then gives way to the plain bench URL. An item
- * landing is also what puts the item page in the grid's place.
+ * Item, region, build and home URLs are landings: the URL keeps showing one only while the
+ * bench still holds what it set up, then gives way to the plain bench URL. An item or
+ * region landing is also what puts its page in the grid's place (`isPageLanding`).
  */
 import type { Cosmetic } from "./api";
 import { CLASSES } from "./classes";
@@ -25,12 +27,16 @@ export const NO_LOADOUT: Cosmetic[] = [];
 
 // Digits spelled [0-9], as in spa.py, where Python's \d would also match non-ASCII ones.
 const ITEM_PATH = /^\/item\/([1-9][0-9]{0,9})(?:-[^/]*)?$/;
+export const REGIONS_PATH = "/regions";
+const REGION_PATH = /^\/region\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 const BUILD_PATH = /^\/b\/(.+)$/;
 
 export type Route =
   | { kind: "home"; q: string }
   | { kind: "class"; cls: string; q: string }
   | { kind: "item"; defindex: number; path: string }
+  | { kind: "regions" }
+  | { kind: "region"; slug: string }
   | { kind: "build"; payload: string }
   | { kind: "unknown" };
 
@@ -38,7 +44,17 @@ export type Landing =
   | { kind: "home" }
   /** `name` is null until the item's lookup resolves. */
   | { kind: "item"; defindex: number; path: string; cls: string; name: string | null }
+  /** `inApp`: opened from a link here rather than by URL or Back, so it takes focus. */
+  | { kind: "regions"; path: string; cls: string; inApp: boolean }
+  | { kind: "region"; slug: string; path: string; cls: string; inApp: boolean }
   | { kind: "build"; path: string; cls: string; loadout: readonly Cosmetic[] };
+
+/** A landing whose page takes the grid's place. */
+export type PageLanding = Extract<Landing, { kind: "item" | "regions" | "region" }>;
+
+export function isPageLanding(landing: Landing | null): landing is PageLanding {
+  return landing?.kind === "item" || landing?.kind === "regions" || landing?.kind === "region";
+}
 
 export const HOME: Landing = { kind: "home" };
 
@@ -73,6 +89,9 @@ export function parseRoute(loc: { pathname: string; search: string }): Route {
   if (cls) return { kind: "class", cls, q };
   const item = ITEM_PATH.exec(path);
   if (item) return { kind: "item", defindex: Number(item[1]), path };
+  if (path === REGIONS_PATH) return { kind: "regions" };
+  const region = REGION_PATH.exec(path);
+  if (region) return { kind: "region", slug: region[1] };
   const build = BUILD_PATH.exec(path);
   if (build) return { kind: "build", payload: build[1] };
   return { kind: "unknown" };
@@ -100,6 +119,19 @@ export function itemPath(item: Pick<Cosmetic, "defindex" | "name">): string {
   return `/item/${itemSlug(item.defindex, item.name)}`;
 }
 
+/** Mirrors region_slug in src/tf2_loadout/regions.py: "whole_head" -> "whole-head". */
+export function regionSlug(name: string): string {
+  return name.toLowerCase().replaceAll("_", "-");
+}
+
+export function regionLabel(slug: string): string {
+  return slug.replaceAll("-", " ");
+}
+
+export function regionPath(slug: string): string {
+  return `/region/${slug}`;
+}
+
 export function buildPath(payload: string): string {
   return `/b/${payload}`;
 }
@@ -115,6 +147,8 @@ export function landingHolds(landing: Landing, bench: UrlBench): boolean {
     case "home":
       return bench.cls === DEFAULT_CLASS && bench.query === "";
     case "item":
+    case "regions":
+    case "region":
       return bench.cls === landing.cls && bench.query === "";
     case "build":
       // Identity, as canUndoAdvisor: any edit makes a new array, even one that leaves
@@ -133,14 +167,16 @@ export function urlPath(landing: Landing | null, bench: UrlBench): string {
   return landing.kind === "home" ? "/" : landing.path;
 }
 
-/** What the history entry being left should say, so Back is safe. Back to an item re-runs
- * only its lookup; Back to a build would load it over the tray, so a build becomes a
+/** What the history entry being left should say, so Back is safe. Back to an item or region
+ * page re-runs only its lookup; Back to a build would load it over the tray, so a build becomes a
  * plain bench. */
 export function leavingPath(held: Landing | null, cls: string, query: string): string {
   switch (held?.kind) {
     case "home":
       return "/";
     case "item":
+    case "regions":
+    case "region":
       return held.path;
     default:
       return benchPath(cls, query);
@@ -174,6 +210,14 @@ export function itemTitle(name: string): string {
   return `${name}: equip region and conflicts — ${SITE_TITLE}`;
 }
 
+/** Pinned against REGIONS_TITLE in src/tf2_loadout/pages.py. */
+export const REGIONS_TITLE = `TF2 equip regions and which cosmetics conflict — ${SITE_TITLE}`;
+
+/** Pinned against region_title in src/tf2_loadout/pages.py. */
+export function regionTitle(label: string): string {
+  return `TF2 ${label} equip region: cosmetics and conflicts — ${SITE_TITLE}`;
+}
+
 /** The tab title for the bench. `opened` is the path the page loaded at and the title the
  * server gave it.
  *
@@ -194,12 +238,17 @@ export function documentTitle(
     case "item":
       if (held.name !== null) return itemTitle(held.name);
       return held.path === opened.path ? opened.title : SITE_TITLE;
+    case "regions":
+      return REGIONS_TITLE;
+    case "region":
+      return regionTitle(regionLabel(held.slug));
     case "build":
       return opened.title;
   }
 }
 
-/** `current` is the class in use, which an item keeps until its lookup says it can't. */
+/** `current` is the class in use, which an item or region page keeps until its lookup says
+ * it can't. */
 export function initialView(route: Route, current: string = DEFAULT_CLASS): InitialView {
   const home: InitialView = { cls: DEFAULT_CLASS, query: "", landing: HOME, badBuild: false };
   switch (route.kind) {
@@ -217,6 +266,24 @@ export function initialView(route: Route, current: string = DEFAULT_CLASS): Init
           path: route.path,
           cls: current,
           name: null,
+        },
+      };
+    case "regions":
+      return {
+        ...home,
+        cls: current,
+        landing: { kind: "regions", path: REGIONS_PATH, cls: current, inApp: false },
+      };
+    case "region":
+      return {
+        ...home,
+        cls: current,
+        landing: {
+          kind: "region",
+          slug: route.slug,
+          path: regionPath(route.slug),
+          cls: current,
+          inApp: false,
         },
       };
     case "build": {

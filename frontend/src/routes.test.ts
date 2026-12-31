@@ -5,12 +5,14 @@ import {
   DEFAULT_CLASS,
   HOME,
   NO_LOADOUT,
+  REGIONS_TITLE,
   benchPath,
   buildPath,
   classSlug,
   classTitle,
   documentTitle,
   initialView,
+  isPageLanding,
   itemClass,
   itemPath,
   itemSlug,
@@ -18,6 +20,10 @@ import {
   landingHolds,
   leavingPath,
   parseRoute,
+  regionLabel,
+  regionPath,
+  regionSlug,
+  regionTitle,
   settleLanding,
   urlPath,
   withPath,
@@ -46,6 +52,15 @@ describe("parseRoute", () => {
     ["/item/abc", "", { kind: "unknown" }],
     ["/item/1/x", "", { kind: "unknown" }],
     ["/item/1\u0662", "", { kind: "unknown" }],
+    ["/regions", "", { kind: "regions" }],
+    ["/regions/", "", { kind: "unknown" }],
+    ["/region/hat", "", { kind: "region", slug: "hat" }],
+    ["/region/whole-head", "", { kind: "region", slug: "whole-head" }],
+    ["/region/Hat", "", { kind: "unknown" }],
+    ["/region/whole_head", "", { kind: "unknown" }],
+    ["/region/-hat", "", { kind: "unknown" }],
+    ["/region/", "", { kind: "unknown" }],
+    ["/region/hat/x", "", { kind: "unknown" }],
     ["/b/eyJabc", "", { kind: "build", payload: "eyJabc" }],
     ["/b/1/spy/x", "", { kind: "build", payload: "1/spy/x" }],
     ["/b/", "", { kind: "unknown" }],
@@ -99,6 +114,15 @@ describe("itemSlug", () => {
   });
 });
 
+describe("region paths", () => {
+  it("spells a region's URL so the parser reads it back", () => {
+    expect(regionSlug("whole_head")).toBe("whole-head");
+    expect(regionLabel("whole-head")).toBe("whole head");
+    expect(regionPath("whole-head")).toBe("/region/whole-head");
+    expect(at(regionPath("whole-head"))).toEqual({ kind: "region", slug: "whole-head" });
+  });
+});
+
 describe("itemClass", () => {
   it("keeps the current class when it can wear the item", () => {
     expect(itemClass({ used_by_classes: ["Spy", "Scout"] }, "Spy")).toBe("Spy");
@@ -110,6 +134,24 @@ describe("itemClass", () => {
 
   it("keeps the current class when the item lists none", () => {
     expect(itemClass({ used_by_classes: [] }, "Heavy")).toBe("Heavy");
+  });
+});
+
+const REGIONS: Landing = { kind: "regions", path: "/regions", cls: "Spy", inApp: true };
+const REGION: Landing = {
+  kind: "region",
+  slug: "hat",
+  path: "/region/hat",
+  cls: "Spy",
+  inApp: true,
+};
+
+describe("isPageLanding", () => {
+  it("is true for what replaces the grid", () => {
+    const item: Landing = { kind: "item", defindex: 1, path: "/item/1", cls: "Spy", name: null };
+    const build: Landing = { kind: "build", path: "/b/x", cls: "Spy", loadout: [] };
+    expect([item, REGION, REGIONS].every(isPageLanding)).toBe(true);
+    expect([HOME, build, null].some(isPageLanding)).toBe(false);
   });
 });
 
@@ -133,6 +175,14 @@ describe("landingHolds and settleLanding", () => {
     expect(landingHolds(item, bench("Spy", "", tray))).toBe(true);
     expect(landingHolds(item, bench("Spy", "f"))).toBe(false);
     expect(landingHolds(item, bench("Scout"))).toBe(false);
+  });
+
+  it("holds the region pages as it does an item's", () => {
+    for (const page of [REGION, REGIONS]) {
+      expect(landingHolds(page, bench("Spy", "", tray))).toBe(true);
+      expect(landingHolds(page, bench("Spy", "f"))).toBe(false);
+      expect(landingHolds(page, bench("Scout"))).toBe(false);
+    }
   });
 
   it("holds a build only while the tray is the same array", () => {
@@ -170,6 +220,11 @@ describe("leavingPath", () => {
         ""
       )
     ).toBe("/item/1-x");
+  });
+
+  it("keeps region pages as they are", () => {
+    expect(leavingPath(REGION, "Spy", "")).toBe("/region/hat");
+    expect(leavingPath(REGIONS, "Spy", "")).toBe("/regions");
   });
 
   it("turns a build into a plain bench, so Back never loads it over the tray", () => {
@@ -245,6 +300,21 @@ describe("initialView", () => {
     expect(initialView(at("/scout"), "Heavy").cls).toBe("Scout");
   });
 
+  it("opens region pages on the class already in use", () => {
+    expect(initialView(at("/region/hat"), "Heavy")).toEqual({
+      cls: "Heavy",
+      query: "",
+      landing: { kind: "region", slug: "hat", path: "/region/hat", cls: "Heavy", inApp: false },
+      badBuild: false,
+    });
+    expect(initialView(at("/regions"), "Heavy")).toEqual({
+      cls: "Heavy",
+      query: "",
+      landing: { kind: "regions", path: "/regions", cls: "Heavy", inApp: false },
+      badBuild: false,
+    });
+  });
+
   it("opens a build on its class and holds it on the empty tray", () => {
     const payload = encodeLoadout("Heavy", items([3]));
     expect(initialView(at(buildPath(payload)))).toEqual({
@@ -309,6 +379,18 @@ describe("documentTitle", () => {
   it("spells the class and item titles the server renders", () => {
     expect(classTitle("Spy")).toBe("Spy cosmetics — TF2 Loadout Assistant");
     expect(itemTitle("Spy Fedora")).toBe("Spy Fedora: equip region and conflicts — TF2 Loadout Assistant");
+  });
+
+  // Pinned against region_title / REGIONS_TITLE in src/tf2_loadout/pages.py.
+  it("spells the region titles the server renders", () => {
+    expect(regionTitle("whole head")).toBe(
+      "TF2 whole head equip region: cosmetics and conflicts — TF2 Loadout Assistant"
+    );
+    expect(REGIONS_TITLE).toBe(
+      "TF2 equip regions and which cosmetics conflict — TF2 Loadout Assistant"
+    );
+    expect(documentTitle(REGION, "Spy", opened)).toBe(regionTitle("hat"));
+    expect(documentTitle(REGIONS, "Spy", opened)).toBe(REGIONS_TITLE);
   });
 
   it("names the class on a plain bench", () => {

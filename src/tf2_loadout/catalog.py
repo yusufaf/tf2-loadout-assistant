@@ -141,7 +141,9 @@ def merge_catalog(
             Cosmetic(
                 defindex=raw["defindex"],
                 name=raw.get("item_name") or raw["name"],
-                equip_regions=regions,
+                # The game matches region names case-insensitively, and Valve spells one
+                # of them both "back" and "Back".
+                equip_regions=frozenset(r.lower() for r in regions),
                 used_by_classes=_used_by_classes(raw),
                 item_slot=raw.get("item_slot"),
                 image_url=_https(raw.get("image_url")),
@@ -249,7 +251,12 @@ class CatalogService:
     ):
         self._cosmetics = list(cosmetics)
         self._by_defindex = {c.defindex: c for c in self._cosmetics}
-        self._conflict_matrix = conflict_matrix or {}
+        # Folded like the items' own regions (see merge_catalog), so the two still match.
+        matrix: dict[str, frozenset[str]] = {}
+        for region, others in (conflict_matrix or {}).items():
+            key = region.lower()
+            matrix[key] = matrix.get(key, frozenset()) | {o.lower() for o in others}
+        self._conflict_matrix = matrix
 
     def __len__(self) -> int:
         return len(self._cosmetics)

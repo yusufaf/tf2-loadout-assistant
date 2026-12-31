@@ -81,7 +81,7 @@ def test_home_names_its_origin_and_links_every_class(client, path):
     assert _ld(r.text) == [
         {"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "url": f"{BASE}/"}
     ]
-    assert scan.root_links == [f"/{c.lower()}" for c in ALL_CLASSES]
+    assert scan.root_links == [*(f"/{c.lower()}" for c in ALL_CLASSES), "/regions"]
     assert scan.robots is None
 
 
@@ -107,6 +107,7 @@ def test_class_page(client):
     assert ld["@type"] == "CollectionPage"
     assert ld["url"] == f"{BASE}/spy"
     assert "Spy cosmetics" in scan.root_text
+    assert "/regions" in scan.root_links
 
 
 def test_item_page(client):
@@ -125,7 +126,7 @@ def test_item_page(client):
     (ld,) = _ld(r.text)
     assert ld["@type"] == "ItemPage"
     assert ld["image"] == "https://media.steampowered.com/x.png"
-    assert scan.root_links == ["/spy"]
+    assert scan.root_links == ["/region/hat", "/spy"]
 
 
 def test_all_class_item_page(client):
@@ -156,7 +157,91 @@ def test_an_item_no_class_can_wear(client):
     assert meta["og:image"] == f"{BASE}/og-image.png"
     assert meta["og:image:alt"] == GENERIC["og:image:alt"]
     assert meta["description"].startswith("Nobody Hat: a TF2 cosmetic. Equip regions: hat.")
-    assert scan.root_links == []
+    # Its region has a page because other items use it.
+    assert scan.root_links == ["/region/hat"]
+
+
+MASKED = CatalogService(
+    [
+        Cosmetic(1, "Spy Fedora", frozenset({"hat"}), ("Spy",)),
+        Cosmetic(2, "Pyro Hat", frozenset({"hat"}), ("Pyro",)),
+        Cosmetic(3, "Full Mask", frozenset({"whole_head"}), ("Spy",)),
+        # Nothing wearable uses "tail", so it has no page to link to.
+        Cosmetic(4, "Nobody Tail", frozenset({"tail"}), ()),
+    ],
+    {"hat": frozenset({"whole_head"}), "whole_head": frozenset({"hat"})},
+)
+
+
+@pytest.fixture
+def masked(dist: Path) -> TestClient:
+    return TestClient(
+        create_app(MASKED, PricingService({}), frontend_dist=dist, public_base_url=BASE)
+    )
+
+
+def test_region_index_page(masked):
+    r = masked.get("/regions")
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    title = f"TF2 equip regions and which cosmetics conflict — {SITE}"
+    assert scan.title == meta["og:title"] == title
+    assert "hat with whole head" in meta["description"]
+    assert scan.canonical == meta["og:url"] == f"{BASE}/regions"
+    (ld,) = _ld(r.text)
+    assert (ld["@type"], ld["url"]) == ("CollectionPage", f"{BASE}/regions")
+    assert ld["description"] == meta["description"]
+    assert scan.root_links[:2] == ["/region/hat", "/region/whole-head"]
+    assert scan.robots is None
+
+
+def test_region_page(masked):
+    r = masked.get("/region/whole-head")
+
+    assert r.status_code == 200
+    scan, meta = scan_page(r.text), _meta(r.text)
+    title = f"TF2 whole head equip region: cosmetics and conflicts — {SITE}"
+    assert scan.title == meta["og:title"] == title
+    assert meta["description"].startswith("One TF2 cosmetic uses the whole head equip region")
+    assert "It can't be worn with a hat cosmetic." in meta["description"]
+    assert meta["og:image"] == f"{BASE}/og-image.png"
+    assert scan.canonical == meta["og:url"] == f"{BASE}/region/whole-head"
+    (ld,) = _ld(r.text)
+    assert (ld["@type"], ld["url"]) == ("CollectionPage", f"{BASE}/region/whole-head")
+    assert scan.root_links == ["/regions", "/region/hat", "/item/3-full-mask", "/spy"]
+    assert scan.robots is None
+
+
+def test_a_region_page_links_the_classes_that_can_wear_it(masked):
+    links = scan_page(masked.get("/region/hat").text).root_links
+
+    assert links[-2:] == ["/pyro", "/spy"]
+
+
+def test_a_region_page_links_its_first_24_items(dist):
+    items = [Cosmetic(i, f"Hat {i:02}", frozenset({"hat"}), ("Spy",)) for i in range(1, 31)]
+
+    links = scan_page(_client(dist, items).get("/region/hat").text).root_links
+
+    assert [p for p in links if p.startswith("/item/")] == [
+        f"/item/{i}-hat-{i:02}" for i in range(1, 25)
+    ]
+
+
+def test_unknown_region_page_is_generic_404(client):
+    r = client.get("/region/nope")
+
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("text/html")
+    scan = scan_page(r.text)
+    assert scan.title == BUILT_TITLE
+    assert scan.canonical == f"{BASE}/"
+    assert scan.json_ld == []
+
+
+def test_an_item_links_only_regions_with_a_page(masked):
+    assert scan_page(masked.get("/item/4").text).root_links == []
 
 
 def test_unknown_item_page_is_generic_404(client):
@@ -225,7 +310,19 @@ class _InlineScan(HTMLParser):
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/spy", "/item/1", "/item/4", "/item/999999", "/b/1/spy/1-2", "/b/2/x"]
+    "path",
+    [
+        "/",
+        "/spy",
+        "/item/1",
+        "/item/4",
+        "/item/999999",
+        "/regions",
+        "/region/hat",
+        "/region/nope",
+        "/b/1/spy/1-2",
+        "/b/2/x",
+    ],
 )
 def test_rendered_pages_run_no_inline_script(client, path):
     scan = _InlineScan()
@@ -304,7 +401,7 @@ def _locs(body: bytes) -> list[str]:
     return [loc.text or "" for loc in ET.fromstring(body).findall("s:url/s:loc", ns)]
 
 
-def test_sitemap_lists_home_classes_and_items(client):
+def test_sitemap_lists_home_classes_regions_and_items(client):
     r = client.get("/sitemap.xml")
 
     assert r.status_code == 200
@@ -312,6 +409,8 @@ def test_sitemap_lists_home_classes_and_items(client):
     assert _locs(r.content) == [
         f"{BASE}/",
         *(f"{BASE}/{c.lower()}" for c in ALL_CLASSES),
+        f"{BASE}/regions",
+        f"{BASE}/region/hat",
         f"{BASE}/item/1-spy-fedora",
         f"{BASE}/item/2-pyro-hat",
         f"{BASE}/item/3-all-hat",
@@ -353,5 +452,13 @@ def test_no_public_base_url_means_no_sitemap_and_built_pages(dist):
     client = _client(dist, base=None)
 
     assert client.get("/sitemap.xml").status_code == 404
-    for path in ("/", "/index.html", "/spy", "/item/1", "/b/1/spy/1"):
+    for path in (
+        "/",
+        "/index.html",
+        "/spy",
+        "/item/1",
+        "/regions",
+        "/region/hat",
+        "/b/1/spy/1",
+    ):
         assert client.get(path).content == BUILT, path

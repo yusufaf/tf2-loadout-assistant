@@ -674,6 +674,32 @@ def test_equip_conflicts_returns_a_sorted_symmetric_matrix():
     assert r.json()["matrix"] == {"hat": ["whole_head"], "whole_head": ["hat"]}
 
 
+def test_equip_regions_endpoint():
+    catalog = CatalogService(
+        [
+            Cosmetic(1, "Mask", frozenset({"whole_head"}), ("Spy",)),
+            Cosmetic(2, "Hat", frozenset({"hat"}), ("Pyro", "Spy")),
+            Cosmetic(3, "Cap", frozenset({"hat"}), ("Spy",)),
+        ],
+        {"hat": frozenset({"whole_head"})},
+    )
+    client = TestClient(create_app(catalog, PricingService({})))
+
+    body = client.get("/equip-regions").json()
+
+    assert body["summary"].startswith("An equip region is")
+    assert [r["slug"] for r in body["regions"]] == ["hat", "whole-head"]
+    hat = body["regions"][0]
+    assert hat.pop("summary").startswith("2 TF2 cosmetics use the hat equip region")
+    assert hat == {
+        "slug": "hat",
+        "label": "hat",
+        "total": 2,
+        "classes": {"Pyro": 1, "Spy": 2},
+        "blocks": ["whole-head"],
+    }
+
+
 def test_limit_zero_returns_everything():
     client = _client()
 

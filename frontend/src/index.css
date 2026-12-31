@@ -602,11 +602,14 @@ button {
   font-size: var(--t-md);
   text-transform: uppercase;
 }
-.item-page a:not(.bptf) {
+.item-page a:not(.bptf, .region) {
   color: var(--ink);
 }
-.item-page a:not(.bptf):hover {
+.item-page a:not(.bptf, .region):hover {
   color: var(--orange);
+}
+a.region:hover {
+  background: var(--ink);
 }
 .item-page a:focus-visible,
 .item-page h2:focus-visible,
